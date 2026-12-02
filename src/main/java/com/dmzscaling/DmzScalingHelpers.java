@@ -7,6 +7,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Entity;
+import net.minecraftforge.fml.ModList;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,6 +27,11 @@ import java.util.Set;
 public final class DmzScalingHelpers {
 
     public static final String TWILIGHT_FOREST_DIM = "twilightforest:twilight_forest";
+    public static final String DMZ_OVERHAUL_MOD_ID = "dmzrevamp";
+    /** Internal float-overflow safety ceiling (1 billion HP) when Overhaul uncapped mode is active. */
+    public static final double SAFE_MAX_ENTITY_HP = 1_000_000_000.0;
+    /** Internal float-overflow safety ceiling for uncapped Overhaul damage multiplier (Stage 2 soft cap still applies). */
+    public static final double SAFE_MAX_DMG_MULTIPLIER = 1_000_000.0;
 
     private static volatile Map<String, Integer> lastLoadedBossCountsByDimension = Collections.emptyMap();
     private static volatile int lastLoadedBossTotal = 0;
@@ -39,6 +45,31 @@ public final class DmzScalingHelpers {
 
     public record PlayerBasePower(int dmzLevel, double baseMaxHp, double baseOffense) {
         public static final PlayerBasePower VANILLA_DEFAULT = new PlayerBasePower(1, 20.0, 4.0);
+    }
+
+    public record PlayerPowerDiagnostics(
+            PlayerBasePower power,
+            int powerReleasePercent,
+            double normalizedMelee,
+            double normalizedStrike,
+            double normalizedKi,
+            boolean overhaulDetected,
+            boolean ignoreStrikeAsSpeed,
+            boolean uncappedOverhaulMode
+    ) {
+        public static PlayerPowerDiagnostics defaultDiagnostics() {
+            boolean overhaul = isDmzRevampLoaded();
+            return new PlayerPowerDiagnostics(
+                    PlayerBasePower.VANILLA_DEFAULT,
+                    100,
+                    4.0,
+                    0.0,
+                    0.0,
+                    overhaul,
+                    shouldIgnoreStrikeAsSpeed(overhaul),
+                    isEffectiveOverhaulUncappedMode(overhaul)
+            );
+        }
     }
 
     public record ComputedScaling(
@@ -471,8 +502,69 @@ public final class DmzScalingHelpers {
     }
 
     // -------------------------------------------------------------------------
-    // 3. Hybrid Vanilla Mob & Boss Scaling Math
+    // 3. DMZ Overhaul Detection, Power Release Normalization & Scaling Math
     // -------------------------------------------------------------------------
+
+    public static boolean isDmzRevampLoaded() {
+        try {
+            ModList list = ModList.get();
+            return list != null && list.isLoaded(DMZ_OVERHAUL_MOD_ID);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean shouldIgnoreStrikeAsSpeed(boolean revampLoaded) {
+        return revampLoaded && DmzScalingConfig.isAutoDetectDmzOverhaul();
+    }
+
+    public static boolean isEffectiveOverhaulUncappedMode(boolean revampLoaded) {
+        return revampLoaded
+                && DmzScalingConfig.isAutoDetectDmzOverhaul()
+                && DmzScalingConfig.isUncappedBossScalingWithOverhaul();
+    }
+
+    /**
+     * Normalizes a DMZ StatsData damage reading (which DMZ multiplies by powerRelease / 100.0)
+     * back to 100% untransformed BASE release, preserving the unscaled base attribute component
+     * (1.0 for MELEE_DAMAGE, 0.0 for KI_DAMAGE / Strike).
+     */
+    public static double normalizeForPowerRelease(double rawDamage, int powerReleasePercent, double unscaledBaseAttr) {
+        if (!Double.isFinite(rawDamage) || rawDamage <= 0.0) {
+            return 0.0;
+        }
+        if (powerReleasePercent <= 0 || powerReleasePercent == 100) {
+            return rawDamage;
+        }
+        double base = Math.max(0.0, unscaledBaseAttr);
+        if (rawDamage <= base) {
+            return rawDamage;
+        }
+        double releaseRatio = powerReleasePercent / 100.0;
+        return base + ((rawDamage - base) / releaseRatio);
+    }
+
+    /**
+     * Computes untransformed BASE offense at 100% Power Release.
+     * When DMZ: OVERHAUL (dmzrevamp) is active, ignores rawStrike because Overhaul repurposes
+     * getStrikeDamageNoForms() into Speed (SPD).
+     */
+    public static double computeBaseOffense(
+            double rawMelee,
+            double rawStrike,
+            double rawKi,
+            int powerReleasePercent,
+            boolean ignoreStrikeAsSpeed
+    ) {
+        double normMelee = normalizeForPowerRelease(rawMelee, powerReleasePercent, 1.0);
+        double normKi = normalizeForPowerRelease(rawKi, powerReleasePercent, 0.0);
+        double best = Math.max(normMelee, normKi);
+        if (!ignoreStrikeAsSpeed) {
+            double normStrike = normalizeForPowerRelease(rawStrike, powerReleasePercent, 0.0);
+            best = Math.max(best, normStrike);
+        }
+        return Math.max(4.0, best);
+    }
 
     public static ComputedScaling computeVanillaMobScaling(PlayerBasePower power) {
         int lvl = Math.max(1, power.dmzLevel());
@@ -491,9 +583,19 @@ public final class DmzScalingHelpers {
     }
 
     public static ComputedScaling computeVanillaMinibossScaling(double vanillaBaseHp, PlayerBasePower power) {
+        return computeVanillaMinibossScaling(vanillaBaseHp, power, isEffectiveOverhaulUncappedMode(isDmzRevampLoaded()));
+    }
+
+    public static ComputedScaling computeVanillaMinibossScaling(
+            double vanillaBaseHp,
+            PlayerBasePower power,
+            boolean uncappedOverhaul
+    ) {
         double safeVanillaHp = Math.max(1.0, vanillaBaseHp);
         double minHpMult = DmzScalingConfig.getMinibossMinHpMult();
-        double maxHpMult = Math.max(minHpMult, DmzScalingConfig.getMinibossMaxHpMult());
+        double maxHpMult = uncappedOverhaul
+                ? Math.max(minHpMult, SAFE_MAX_ENTITY_HP / safeVanillaHp)
+                : Math.max(minHpMult, DmzScalingConfig.getMinibossMaxHpMult());
         double desiredHp = Math.max(
                 safeVanillaHp * minHpMult,
                 Math.max(4.0, power.baseOffense()) * DmzScalingConfig.getMinibossTargetBaseHits()
@@ -501,7 +603,9 @@ public final class DmzScalingHelpers {
         double hpMult = clamp(desiredHp / safeVanillaHp, minHpMult, maxHpMult);
 
         double minDmg = DmzScalingConfig.getMinibossMinDmgMult();
-        double maxDmg = Math.max(minDmg, DmzScalingConfig.getMinibossMaxDmgMult());
+        double maxDmg = uncappedOverhaul
+                ? Math.max(minDmg, SAFE_MAX_DMG_MULTIPLIER)
+                : Math.max(minDmg, DmzScalingConfig.getMinibossMaxDmgMult());
         double hpRatio = Math.max(1.0, power.baseMaxHp() / 20.0);
         double dmgMult = clamp(minDmg + (Math.sqrt(hpRatio) - 1.0) * 1.15, minDmg, maxDmg);
 
@@ -515,9 +619,19 @@ public final class DmzScalingHelpers {
     }
 
     public static ComputedScaling computeVanillaBossScaling(double vanillaBaseHp, PlayerBasePower power) {
+        return computeVanillaBossScaling(vanillaBaseHp, power, isEffectiveOverhaulUncappedMode(isDmzRevampLoaded()));
+    }
+
+    public static ComputedScaling computeVanillaBossScaling(
+            double vanillaBaseHp,
+            PlayerBasePower power,
+            boolean uncappedOverhaul
+    ) {
         double safeVanillaHp = Math.max(1.0, vanillaBaseHp);
         double minHpMult = DmzScalingConfig.getBossMinHpMult();
-        double maxHpMult = Math.max(minHpMult, DmzScalingConfig.getBossMaxHpMult());
+        double maxHpMult = uncappedOverhaul
+                ? Math.max(minHpMult, SAFE_MAX_ENTITY_HP / safeVanillaHp)
+                : Math.max(minHpMult, DmzScalingConfig.getBossMaxHpMult());
         double desiredHp = Math.max(
                 safeVanillaHp * minHpMult,
                 Math.max(4.0, power.baseOffense()) * DmzScalingConfig.getBossTargetBaseHits()
@@ -525,7 +639,9 @@ public final class DmzScalingHelpers {
         double hpMult = clamp(desiredHp / safeVanillaHp, minHpMult, maxHpMult);
 
         double minDmg = DmzScalingConfig.getBossMinDmgMult();
-        double maxDmg = Math.max(minDmg, DmzScalingConfig.getBossMaxDmgMult());
+        double maxDmg = uncappedOverhaul
+                ? Math.max(minDmg, SAFE_MAX_DMG_MULTIPLIER)
+                : Math.max(minDmg, DmzScalingConfig.getBossMaxDmgMult());
         double hpRatio = Math.max(1.0, power.baseMaxHp() / 20.0);
         double dmgMult = clamp(minDmg + (Math.pow(hpRatio, 0.62) - 1.0) * 1.35, minDmg, maxDmg);
 
@@ -605,6 +721,7 @@ public final class DmzScalingHelpers {
         if (msgId == null || msgId.isEmpty()) {
             return false;
         }
+        // Vanilla continuous / DoT damage types
         return "dragonBreath".equalsIgnoreCase(msgId)
                 || "dragon_breath".equalsIgnoreCase(msgId)
                 || "wither".equalsIgnoreCase(msgId)
@@ -612,7 +729,24 @@ public final class DmzScalingHelpers {
                 || "inFire".equalsIgnoreCase(msgId)
                 || "lava".equalsIgnoreCase(msgId)
                 || "hotFloor".equalsIgnoreCase(msgId)
-                || "cramming".equalsIgnoreCase(msgId);
+                || "cramming".equalsIgnoreCase(msgId)
+                // Ice and Fire continuous dragon breath damage types
+                || "dragon_fire".equalsIgnoreCase(msgId)
+                || "dragon_ice".equalsIgnoreCase(msgId)
+                || "dragon_lightning".equalsIgnoreCase(msgId)
+                // Twilight Forest continuous breath / acid / ghast tear damage types
+                || "twilightforest.hydraFire".equalsIgnoreCase(msgId)
+                || "twilightforest.chillingBreath".equalsIgnoreCase(msgId)
+                || "twilightforest.ghastTear".equalsIgnoreCase(msgId)
+                || "twilightforest.acid_rain".equalsIgnoreCase(msgId)
+                // Alex's Caves continuous beam / acid / radiation damage types
+                || "tremorzilla_beam".equalsIgnoreCase(msgId)
+                || "acid".equalsIgnoreCase(msgId)
+                || "radiation".equalsIgnoreCase(msgId)
+                // Iron's Spellbooks continuous AoE pool / field damage types
+                || "dragon_breath_pool".equalsIgnoreCase(msgId)
+                || "fire_field".equalsIgnoreCase(msgId)
+                || "poison_cloud".equalsIgnoreCase(msgId);
     }
 
     /**

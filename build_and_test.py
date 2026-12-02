@@ -7,7 +7,7 @@ import zipfile
 
 PROJ = os.path.dirname(os.path.abspath(__file__))
 CNW = 0x08000000 if os.name == "nt" else 0
-MOD_VERSION = "1.1.0"
+MOD_VERSION = "1.2.0"
 
 
 def resolve_jdk_tool(name: str) -> str:

@@ -4,10 +4,10 @@ license="MIT"
 
 [[mods]]
 modId="dmzscaling"
-version="1.1.0"
+version="1.2.0"
 displayName="DMZ Apothic & Vanilla Scaling"
 authors="FPGAMESBR"
-description='''Configurable Apotheosis Dragon Mine Z boss/miniboss filter (with 26 bundled DMZ invaders across Overworld, Namek, Nether, Demon Realm, The End, and Otherworld, empty-dimension protection, and optional standalone mode without Apotheosis) plus 2-stage DMZ Defense-aware BASE-power scaling for vanilla & modded mobs, mini-bosses (Warden, Elder Guardian), and main bosses (Ender Dragon, Wither) with party co-op scaling, scaled End Crystal/Wither regeneration, DoT protection, and /dmzscaling commands.'''
+description='''Configurable Apotheosis Dragon Mine Z boss/miniboss filter (26 bundled DMZ invaders across 6 dimensions + standalone mode) and 2-stage DMZ Defense-aware BASE-power scaling for vanilla & modded bosses/mini-bosses with automatic DragonMine Z: OVERHAUL (dmzrevamp) compatibility (uncapped boss HP/DMG + SPD fix), 100% Power Release normalization, tamed/owned pet protection, modded DoT/breath soft caps, party co-op scaling, and /dmzscaling commands.'''
 
 [[dependencies.dmzscaling]]
     modId="forge"

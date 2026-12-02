@@ -27,7 +27,7 @@ public final class DmzScalingMod {
 
         MinecraftForge.EVENT_BUS.register(VanillaScalingEvents.class);
         MinecraftForge.EVENT_BUS.register(DmzScalingCommands.class);
-        LOGGER.info("[DMZ Apothic & Vanilla Scaling v1.1.0] Loaded Apotheosis DMZ boss filter, party scaling, and 2-stage DMZ Defense-aware boss scaling.");
+        LOGGER.info("[DMZ Apothic & Vanilla Scaling v1.2.0] Loaded Apotheosis DMZ boss filter, DMZ: OVERHAUL auto-compat, pet protection, and 2-stage DMZ Defense-aware boss scaling.");
     }
 
     private static void onConfigLoad(final ModConfigEvent.Loading event) {

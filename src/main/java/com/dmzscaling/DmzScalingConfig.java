@@ -82,6 +82,11 @@ public final class DmzScalingConfig {
     public static final ForgeConfigSpec.DoubleValue MAX_PARTY_HP_BONUS_MULTIPLIER;
     public static final ForgeConfigSpec.BooleanValue ENABLE_LAZY_COMBAT_RESCALE;
     public static final ForgeConfigSpec.BooleanValue ANNOUNCE_SCALED_BOSSES;
+    public static final ForgeConfigSpec.BooleanValue SKIP_TAMED_AND_OWNED_ENTITIES;
+
+    // --- [DmzOverhaulCompat] ---
+    public static final ForgeConfigSpec.BooleanValue AUTO_DETECT_DMZ_OVERHAUL;
+    public static final ForgeConfigSpec.BooleanValue UNCAPPED_BOSS_SCALING_WITH_OVERHAUL;
 
     // Default Lists
     public static final List<String> DEFAULT_ALLOWED_BOSS_NAMESPACES = List.of("dragonminez", "dmzultra", "dmzrevamp");
@@ -96,7 +101,6 @@ public final class DmzScalingConfig {
             "minecraft:piglin_brute"
     );
     public static final List<String> DEFAULT_MODDED_MINIBOSS_IDS = List.of(
-            "irons_spellbooks:dead_king",
             "irons_spellbooks:citadel_keeper",
             "irons_spellbooks:archevoker",
             "irons_spellbooks:cryomancer",
@@ -104,7 +108,12 @@ public final class DmzScalingConfig {
             "irons_spellbooks:apothecarist",
             "alexscaves:hullbreaker",
             "alexscaves:forsaken",
-            "alexscaves:tremorzilla"
+            "alexscaves:tremorzilla",
+            "iceandfire:hydra",
+            "iceandfire:sea_serpent",
+            "iceandfire:cyclops",
+            "iceandfire:gorgon",
+            "iceandfire:dread_lich"
     );
     public static final List<String> DEFAULT_VANILLA_BOSS_IDS = List.of(
             "minecraft:ender_dragon",
@@ -122,7 +131,10 @@ public final class DmzScalingConfig {
             "iceandfire:fire_dragon",
             "iceandfire:ice_dragon",
             "iceandfire:lightning_dragon",
-            "alexscaves:luxtructosaurus"
+            "alexscaves:luxtructosaurus",
+            "alexscaves:gum_worm",
+            "irons_spellbooks:dead_king",
+            "irons_spellbooks:fire_boss"
     );
     public static final List<String> DEFAULT_CATACLYSM_BOSS_IDS = List.of(
             "cataclysm:ignis",
@@ -258,7 +270,7 @@ public final class DmzScalingConfig {
                 .defineList("entityIds", DEFAULT_VANILLA_MINIBOSS_IDS, o -> o instanceof String && ((String) o).contains(":"));
 
         ENABLE_MODDED_MINIBOSS_PRESETS = b
-                .comment("When true, also includes moddedMinibossIds (Iron's Spellbooks & Alex's Caves mini-bosses) with zero required mod dependencies.")
+                .comment("When true, also includes moddedMinibossIds (Iron's Spellbooks, Alex's Caves, and Ice & Fire mini-bosses) with zero required mod dependencies.")
                 .define("enableModdedMinibossPresets", true);
 
         MODDED_MINIBOSS_IDS = b
@@ -317,7 +329,7 @@ public final class DmzScalingConfig {
                 .defineList("entityIds", DEFAULT_VANILLA_BOSS_IDS, o -> o instanceof String && ((String) o).contains(":"));
 
         ENABLE_MODDED_BOSS_PRESETS = b
-                .comment("When true, also includes moddedBossIds (Twilight Forest, Ice & Fire dragons, Alex's Caves Luxtructosaurus) with zero required mod dependencies.")
+                .comment("When true, also includes moddedBossIds (Twilight Forest, Ice & Fire dragons, Alex's Caves Luxtructosaurus/Gum Worm, Iron's Spellbooks Dead King/Fire Boss) with zero required mod dependencies.")
                 .define("enableModdedBossPresets", true);
 
         MODDED_BOSS_IDS = b
@@ -325,7 +337,11 @@ public final class DmzScalingConfig {
                 .defineList("moddedBossIds", DEFAULT_MODDED_BOSS_IDS, o -> o instanceof String && ((String) o).contains(":"));
 
         ENABLE_CATACLYSM_BOSS_SCALING = b
-                .comment("When true, also scales L_Ender's Cataclysm bosses listed in cataclysmBossIds (disabled by default because Cataclysm bosses already have built-in per-hit damage caps).")
+                .comment(
+                        "WARNING: Disabled by default! When true, also scales L_Ender's Cataclysm bosses listed in cataclysmBossIds.",
+                        "IMPORTANT: Cataclysm bosses have built-in per-hit damage caps (damage_cap ~20-25) and DPS caps (dps_cap ~12-20) in config/cataclysm-common.toml.",
+                        "If you set this to true WITHOUT raising or disabling damage_cap and dps_cap in cataclysm-common.toml, scaled Cataclysm bosses with 50,000+ HP will take 30-60+ minutes to kill!"
+                )
                 .define("enableCataclysmBossScaling", false);
 
         CATACLYSM_BOSS_IDS = b
@@ -425,6 +441,33 @@ public final class DmzScalingConfig {
         ANNOUNCE_SCALED_BOSSES = b
                 .comment("When true, displays a concise actionbar status banner to nearby players when a scaled Boss or Mini-Boss enters combat.")
                 .define("announceScaledBosses", true);
+
+        SKIP_TAMED_AND_OWNED_ENTITIES = b
+                .comment(
+                        "When true, tamed pets and player-owned summons (TamableAnimal.isTame() or OwnableEntity.getOwnerUUID() != null, e.g. hatched Ice & Fire dragons, tamed Tremorzilla, Iron's Spellbooks summons)",
+                        "will NEVER receive new boss/miniboss scaling and will stop being re-scaled once tamed, without stripping any power they already had before being tamed."
+                )
+                .define("skipTamedAndOwnedEntities", true);
+
+        b.pop();
+
+        b.comment(
+                "Automatic compatibility with DragonMine Z: OVERHAUL (dmzrevamp).",
+                "When dmzrevamp is NOT installed, standard DragonMine Z formulas and configured maxHpMultiplier/maxDamageMultiplier caps are used unchanged."
+        ).push("DmzOverhaulCompat");
+
+        AUTO_DETECT_DMZ_OVERHAUL = b
+                .comment(
+                        "When true and DragonMine Z: OVERHAUL (dmzrevamp) is loaded, ignores StatsData.getStrikeDamageNoForms() (which Overhaul repurposes into Speed/SPD) when reading player BASE offense."
+                )
+                .define("autoDetectDmzOverhaul", true);
+
+        UNCAPPED_BOSS_SCALING_WITH_OVERHAUL = b
+                .comment(
+                        "When true and DragonMine Z: OVERHAUL (dmzrevamp) is loaded, removes the maxHpMultiplier and maxDamageMultiplier ceilings for Bosses & Mini-Bosses so scaling keeps up with Overhaul's unlimited attributes and Prestige.",
+                        "Protected by a 1,000,000,000 HP internal float-overflow safety ceiling and the Stage 2 Post-DEF anti-oneshot soft caps (maxHitPercentOfPlayerHp / maxDotHitPercentOfPlayerHp)."
+                )
+                .define("uncappedBossScalingWithOverhaul", true);
 
         b.pop();
 
@@ -552,6 +595,9 @@ public final class DmzScalingConfig {
     public static double getMaxPartyHpBonusMultiplier() { return safeDouble(MAX_PARTY_HP_BONUS_MULTIPLIER, 2.5); }
     public static boolean isEnableLazyCombatRescale() { return safeBool(ENABLE_LAZY_COMBAT_RESCALE, true); }
     public static boolean isAnnounceScaledBosses() { return safeBool(ANNOUNCE_SCALED_BOSSES, true); }
+    public static boolean isSkipTamedAndOwnedEntities() { return safeBool(SKIP_TAMED_AND_OWNED_ENTITIES, true); }
+    public static boolean isAutoDetectDmzOverhaul() { return safeBool(AUTO_DETECT_DMZ_OVERHAUL, true); }
+    public static boolean isUncappedBossScalingWithOverhaul() { return safeBool(UNCAPPED_BOSS_SCALING_WITH_OVERHAUL, true); }
 
     public static boolean isBlacklistedEntity(String entityId) {
         if (entityId == null || entityId.isEmpty()) {

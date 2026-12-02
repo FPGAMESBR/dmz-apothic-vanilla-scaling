@@ -47,30 +47,46 @@ public final class DmzScalingCommands {
 
     private static int executeStatus(CommandSourceStack source) {
         ServerPlayer player = source.m_230896_();
-        DmzScalingHelpers.PlayerBasePower power = (player != null)
-                ? VanillaScalingEvents.readDmzBasePower(player)
-                : DmzScalingHelpers.PlayerBasePower.VANILLA_DEFAULT;
+        DmzScalingHelpers.PlayerPowerDiagnostics diag = VanillaScalingEvents.readPlayerDiagnostics(player);
+        DmzScalingHelpers.PlayerBasePower power = diag.power();
 
         DmzScalingHelpers.ComputedScaling mob = DmzScalingHelpers.computeVanillaMobScaling(power);
-        DmzScalingHelpers.ComputedScaling warden = DmzScalingHelpers.computeVanillaMinibossScaling(500.0, power);
-        DmzScalingHelpers.ComputedScaling dragon = DmzScalingHelpers.computeVanillaBossScaling(200.0, power);
-        DmzScalingHelpers.ComputedScaling wither = DmzScalingHelpers.computeVanillaBossScaling(300.0, power);
+        DmzScalingHelpers.ComputedScaling warden = DmzScalingHelpers.computeVanillaMinibossScaling(500.0, power, diag.uncappedOverhaulMode());
+        DmzScalingHelpers.ComputedScaling dragon = DmzScalingHelpers.computeVanillaBossScaling(200.0, power, diag.uncappedOverhaulMode());
+        DmzScalingHelpers.ComputedScaling wither = DmzScalingHelpers.computeVanillaBossScaling(300.0, power, diag.uncappedOverhaulMode());
+
+        String overhaulStatus = diag.overhaulDetected()
+                ? (diag.uncappedOverhaulMode()
+                    ? "§aACTIVE §8(Uncapped Boss HP/DMG | SPD ignored)"
+                    : (diag.ignoreStrikeAsSpeed()
+                        ? "§eDETECTED §8(Standard Caps | SPD ignored)"
+                        : "§eDETECTED §8(autoDetectDmzOverhaul=false)"))
+                : "§7Not Loaded §8(Standard Caps)";
+
+        String offenseBreakdown = diag.ignoreStrikeAsSpeed()
+                ? String.format("Melee %.1f | Ki %.1f | Strike IGNORED [SPD]", diag.normalizedMelee(), diag.normalizedKi())
+                : String.format("Melee %.1f | Strike %.1f | Ki %.1f", diag.normalizedMelee(), diag.normalizedStrike(), diag.normalizedKi());
 
         String header = String.format(
-                "§5=== [DMZ Apothic & Vanilla Scaling v1.1.0] ===\n"
-                        + "§7Player BASE Power: §eLv.%d §8| §cBase MaxHP: %.0f §8| §6Base Offense: %.1f\n"
-                        + "§7Party Mode: §b%s §8(+%.0f%% HP/extra player, cap %.1fx)\n"
+                "§5=== [DMZ Apothic & Vanilla Scaling v1.2.0] ===\n"
+                        + "§7DMZ: OVERHAUL: %s\n"
+                        + "§7Player BASE Power: §eLv.%d §8| §cBase MaxHP: %.0f §8| §6Base Offense: %.1f §8(Release %d%% -> 100%%)\n"
+                        + "§7Normalized Offense: §f%s\n"
+                        + "§7Party Mode: §b%s §8(+%.0f%% HP/extra player, cap %.1fx | Pets Protected: %s)\n"
                         + "§7- §aHostile Mob (20 HP): §f%.0f HP §8(x%.2f HP | x%.2f DMG | +%.1f Armor)\n"
-                        + "§7- §bWarden Mini-Boss (500 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Cap %.0f%%)\n"
+                        + "§7- §bWarden Mini-Boss (500 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Cap %.0f%% | DoT %.0f%%)\n"
                         + "§7- §dEnder Dragon (200 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Cap %.0f%% | DoT %.0f%%)\n"
                         + "§7- §dWither Boss (300 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Regen Scaled: %s)",
-                power.dmzLevel(), power.baseMaxHp(), power.baseOffense(),
+                overhaulStatus,
+                power.dmzLevel(), power.baseMaxHp(), power.baseOffense(), diag.powerReleasePercent(),
+                offenseBreakdown,
                 DmzScalingConfig.getPartyScalingMode(),
                 DmzScalingConfig.getPartyBonusHpPerExtraPlayer() * 100.0,
                 DmzScalingConfig.getMaxPartyHpBonusMultiplier(),
+                DmzScalingConfig.isSkipTamedAndOwnedEntities() ? "ON" : "OFF",
                 20.0 * mob.hpMultiplier(), mob.hpMultiplier(), mob.damageMultiplier(), mob.bonusArmor(),
                 500.0 * warden.hpMultiplier(), warden.hpMultiplier(), warden.damageMultiplier(),
-                DmzScalingConfig.getMinibossMaxHitPct() * 100.0,
+                DmzScalingConfig.getMinibossMaxHitPct() * 100.0, DmzScalingConfig.getMinibossMaxDotHitPct() * 100.0,
                 200.0 * dragon.hpMultiplier(), dragon.hpMultiplier(), dragon.damageMultiplier(),
                 DmzScalingConfig.getBossMaxHitPct() * 100.0, DmzScalingConfig.getBossMaxDotHitPct() * 100.0,
                 300.0 * wither.hpMultiplier(), wither.hpMultiplier(), wither.damageMultiplier(),
@@ -105,6 +121,7 @@ public final class DmzScalingCommands {
                 pos.f_82479_ + 128.0, pos.f_82480_ + 128.0, pos.f_82481_ + 128.0);
         List<LivingEntity> entities = level.m_45976_(LivingEntity.class, box);
         int rescaled = 0;
+        int skippedPets = 0;
         for (LivingEntity living : entities) {
             ResourceLocation key = EntityType.m_20613_(living.m_6095_());
             if (key == null) {
@@ -112,13 +129,21 @@ public final class DmzScalingCommands {
             }
             DmzScalingHelpers.ScalingTier tier = VanillaScalingEvents.classifyEntity(living, key.toString());
             if (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS || tier == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS) {
+                if (VanillaScalingEvents.isTamedOrOwned(living)) {
+                    skippedPets++;
+                    continue;
+                }
                 VanillaScalingEvents.applyOrRefreshScaling(level, living, tier, true);
                 rescaled++;
             }
         }
         int finalCount = rescaled;
+        int finalSkippedPets = skippedPets;
+        String suffix = (finalSkippedPets > 0)
+                ? " §8(skipped " + finalSkippedPets + " tamed/owned pet(s))"
+                : "";
         source.m_288197_(() -> Component.m_237113_(
-                "§5[DMZ Scaling] §aRe-scaled §e" + finalCount + " §aboss(es)/mini-boss(es) within 128 blocks."
+                "§5[DMZ Scaling] §aRe-scaled §e" + finalCount + " §aboss(es)/mini-boss(es) within 128 blocks." + suffix
         ), true);
         return finalCount;
     }

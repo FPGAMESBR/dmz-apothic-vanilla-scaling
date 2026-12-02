@@ -12,6 +12,8 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -74,6 +76,10 @@ public final class VanillaScalingEvents {
         if (!(raw instanceof LivingEntity living) || raw instanceof Player) {
             return;
         }
+        if (isTamedOrOwned(living)) {
+            TRACKED_BOSSES.remove(living.m_20148_());
+            return;
+        }
         CompoundTag pdata = living.getPersistentData();
         if (pdata.m_128471_(APOTH_BOSS_TAG)) {
             return;
@@ -112,6 +118,19 @@ public final class VanillaScalingEvents {
         }
     }
 
+    public static boolean isTamedOrOwned(LivingEntity living) {
+        if (living == null || !DmzScalingConfig.isSkipTamedAndOwnedEntities()) {
+            return false;
+        }
+        if (living instanceof TamableAnimal tamable && tamable.m_21824_()) {
+            return true;
+        }
+        if (living instanceof OwnableEntity ownable && ownable.m_21805_() != null) {
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Applies or refreshes DMZ scaling on a target entity. Returns true if scaled with a valid loaded player.
      */
@@ -121,6 +140,10 @@ public final class VanillaScalingEvents {
             DmzScalingHelpers.ScalingTier tier,
             boolean forceAnnounce
     ) {
+        if (isTamedOrOwned(living)) {
+            TRACKED_BOSSES.remove(living.m_20148_());
+            return false;
+        }
         double scanRange = (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB)
                 ? DmzScalingConfig.getMobScanRange()
                 : DmzScalingConfig.getBossScanRange();
@@ -135,11 +158,12 @@ public final class VanillaScalingEvents {
         );
 
         AttributeInstance maxHpAttr = living.m_21051_(Attributes.f_22276_);
-        double vanillaHp = (maxHpAttr != null) ? maxHpAttr.m_22115_() : 20.0;
+        double vanillaHp = (maxHpAttr != null) ? Math.max(1.0, maxHpAttr.m_22115_()) : 20.0;
+        boolean uncappedOverhaul = DmzScalingHelpers.isEffectiveOverhaulUncappedMode(DmzScalingHelpers.isDmzRevampLoaded());
 
         DmzScalingHelpers.ComputedScaling baseScaling = switch (tier) {
-            case VANILLA_BOSS -> DmzScalingHelpers.computeVanillaBossScaling(vanillaHp, sample.aggregatedPower());
-            case VANILLA_MINIBOSS -> DmzScalingHelpers.computeVanillaMinibossScaling(vanillaHp, sample.aggregatedPower());
+            case VANILLA_BOSS -> DmzScalingHelpers.computeVanillaBossScaling(vanillaHp, sample.aggregatedPower(), uncappedOverhaul);
+            case VANILLA_MINIBOSS -> DmzScalingHelpers.computeVanillaMinibossScaling(vanillaHp, sample.aggregatedPower(), uncappedOverhaul);
             case VANILLA_MOB -> DmzScalingHelpers.computeVanillaMobScaling(sample.aggregatedPower());
             default -> null;
         };
@@ -147,9 +171,17 @@ public final class VanillaScalingEvents {
             return false;
         }
 
-        double tierMaxHpMult = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
-                ? DmzScalingConfig.getBossMaxHpMult()
-                : (tier == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS ? DmzScalingConfig.getMinibossMaxHpMult() : DmzScalingConfig.getMobMaxHpMult());
+        double safeMaxHpMult = Math.max(1.0, DmzScalingHelpers.SAFE_MAX_ENTITY_HP / vanillaHp);
+        double tierMaxHpMult;
+        if (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB) {
+            tierMaxHpMult = DmzScalingConfig.getMobMaxHpMult();
+        } else if (uncappedOverhaul) {
+            tierMaxHpMult = safeMaxHpMult;
+        } else {
+            tierMaxHpMult = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
+                    ? DmzScalingConfig.getBossMaxHpMult()
+                    : DmzScalingConfig.getMinibossMaxHpMult();
+        }
 
         DmzScalingHelpers.ComputedScaling scaling = (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB)
                 ? baseScaling
@@ -160,6 +192,15 @@ public final class VanillaScalingEvents {
                         DmzScalingConfig.getMaxPartyHpBonusMultiplier(),
                         tierMaxHpMult
                 );
+        if (uncappedOverhaul && scaling.hpMultiplier() > safeMaxHpMult) {
+            scaling = new DmzScalingHelpers.ComputedScaling(
+                    scaling.tier(),
+                    safeMaxHpMult,
+                    scaling.damageMultiplier(),
+                    scaling.bonusArmor(),
+                    scaling.bonusToughness()
+            );
+        }
 
         if (maxHpAttr != null && scaling.hpMultiplier() > 1.001) {
             replacePermanentModifier(maxHpAttr, HP_MOD_ID, "dmzscaling_hp", scaling.hpMultiplier() - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
@@ -223,6 +264,13 @@ public final class VanillaScalingEvents {
             return;
         }
         CompoundTag pdata = living.getPersistentData();
+        if (isTamedOrOwned(living)) {
+            // Stop scaling/tracking once tamed while preserving any stats it already had before being tamed
+            TRACKED_BOSSES.remove(living.m_20148_());
+            pdata.m_128379_(TAG_NEEDS_RESCALE, false);
+            pdata.m_128379_(TAG_COMBAT_LOCKED, true);
+            return;
+        }
 
         // 1. Wither post-charge full heal
         if (living instanceof WitherBoss wither && pdata.m_128471_(TAG_SCALED) && !pdata.m_128471_(TAG_WITHER_TOPPED)) {
@@ -328,17 +376,25 @@ public final class VanillaScalingEvents {
 
         // If a player hits an un-locked boss/miniboss first, lock & announce its scaling
         if (attacker instanceof Player && TRACKED_BOSSES.contains(victim.m_20148_())) {
-            lockAndAnnounceOnFirstCombat(level, victim);
+            if (isTamedOrOwned(victim)) {
+                TRACKED_BOSSES.remove(victim.m_20148_());
+            } else {
+                lockAndAnnounceOnFirstCombat(level, victim);
+            }
         }
 
+        victim.getPersistentData().m_128473_(TAG_LAST_RAW_DMG);
+
         if (!(attacker instanceof LivingEntity livingAttacker)) {
+            return;
+        }
+        if (isTamedOrOwned(livingAttacker)) {
+            TRACKED_BOSSES.remove(livingAttacker.m_20148_());
             return;
         }
         if (TRACKED_BOSSES.contains(livingAttacker.m_20148_())) {
             lockAndAnnounceOnFirstCombat(level, livingAttacker);
         }
-
-        victim.getPersistentData().m_128473_(TAG_LAST_RAW_DMG);
 
         CompoundTag pdata = livingAttacker.getPersistentData();
         if (!pdata.m_128471_(TAG_SCALED)) {
@@ -381,7 +437,7 @@ public final class VanillaScalingEvents {
             return;
         }
         Entity attacker = source.m_7639_();
-        if (!(attacker instanceof LivingEntity livingAttacker)) {
+        if (!(attacker instanceof LivingEntity livingAttacker) || isTamedOrOwned(livingAttacker)) {
             return;
         }
         CompoundTag pdata = livingAttacker.getPersistentData();
@@ -564,6 +620,19 @@ public final class VanillaScalingEvents {
     }
 
     public static DmzScalingHelpers.PlayerBasePower readLoadedDmzBasePower(ServerPlayer player) {
+        DmzScalingHelpers.PlayerPowerDiagnostics diag = readLoadedPlayerDiagnostics(player);
+        return (diag != null) ? diag.power() : null;
+    }
+
+    public static DmzScalingHelpers.PlayerPowerDiagnostics readPlayerDiagnostics(ServerPlayer player) {
+        if (player == null) {
+            return DmzScalingHelpers.PlayerPowerDiagnostics.defaultDiagnostics();
+        }
+        DmzScalingHelpers.PlayerPowerDiagnostics loaded = readLoadedPlayerDiagnostics(player);
+        return (loaded != null) ? loaded : DmzScalingHelpers.PlayerPowerDiagnostics.defaultDiagnostics();
+    }
+
+    public static DmzScalingHelpers.PlayerPowerDiagnostics readLoadedPlayerDiagnostics(ServerPlayer player) {
         try {
             StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
             if (data == null || !data.isDataLoaded()) {
@@ -571,11 +640,36 @@ public final class VanillaScalingEvents {
             }
             int dmzLevel = Math.max(1, data.getLevel());
             double baseMaxHp = Math.max(20.0, data.getMaxHealth());
-            double melee = data.getMeleeDamageNoMultipliers();
-            double strike = data.getStrikeDamageNoForms();
-            double ki = data.getKiDamageNoForms();
-            double baseOffense = Math.max(4.0, Math.max(melee, Math.max(strike, ki)));
-            return new DmzScalingHelpers.PlayerBasePower(dmzLevel, baseMaxHp, baseOffense);
+            int powerRelease = (data.getResources() != null) ? data.getResources().getPowerRelease() : 100;
+            boolean overhaulDetected = DmzScalingHelpers.isDmzRevampLoaded();
+            boolean ignoreStrikeAsSpeed = DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(overhaulDetected);
+            boolean uncappedMode = DmzScalingHelpers.isEffectiveOverhaulUncappedMode(overhaulDetected);
+
+            double rawMelee = data.getMeleeDamageNoMultipliers();
+            double rawStrike = ignoreStrikeAsSpeed ? 0.0 : data.getStrikeDamageNoForms();
+            double rawKi = data.getKiDamageNoForms();
+
+            double normMelee = DmzScalingHelpers.normalizeForPowerRelease(rawMelee, powerRelease, 1.0);
+            double normStrike = ignoreStrikeAsSpeed ? 0.0 : DmzScalingHelpers.normalizeForPowerRelease(rawStrike, powerRelease, 0.0);
+            double normKi = DmzScalingHelpers.normalizeForPowerRelease(rawKi, powerRelease, 0.0);
+            double baseOffense = DmzScalingHelpers.computeBaseOffense(
+                    rawMelee,
+                    rawStrike,
+                    rawKi,
+                    powerRelease,
+                    ignoreStrikeAsSpeed
+            );
+            DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(dmzLevel, baseMaxHp, baseOffense);
+            return new DmzScalingHelpers.PlayerPowerDiagnostics(
+                    power,
+                    powerRelease,
+                    normMelee,
+                    normStrike,
+                    normKi,
+                    overhaulDetected,
+                    ignoreStrikeAsSpeed,
+                    uncappedMode
+            );
         } catch (Throwable ignored) {
             return null;
         }

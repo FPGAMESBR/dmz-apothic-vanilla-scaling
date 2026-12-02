@@ -1,32 +1,34 @@
-# DMZ Apothic & Vanilla Scaling (`dmzscaling`) — v1.1.0
+# DMZ Apothic & Vanilla Scaling (`dmzscaling`) — v1.2.0
 
 **CurseForge:** https://www.curseforge.com/minecraft/mc-mods/dmz-apothic-vanilla-scaling
 
-A lightweight, configurable compatibility and progression bridge for **Dragon Mine Z** (`1.20.1` Forge) that works **with or without Apotheosis**:
+A lightweight, configurable compatibility and progression bridge for **Dragon Mine Z** (`1.20.1` Forge) that works **with or without Apotheosis** and **auto-adapts with or without DragonMine Z: OVERHAUL (`dmzrevamp`)**:
 
-1. **Configurable Apotheosis Boss & Miniboss Filter (`[ApotheosisBossFilter]`)**:
+1. **Automatic `DragonMine Z: OVERHAUL` (`dmzrevamp`) Compatibility (`[DmzOverhaulCompat]`)**:
+   - Auto-detects `dmzrevamp` at runtime: ignores `StatsData.getStrikeDamageNoForms()` (which Overhaul repurposes into Speed/`SPD`) so high Speed never inflates boss HP, while keeping normal `Strike` support when playing without Overhaul.
+   - **Uncapped Boss & Mini-Boss Scaling with Overhaul (`uncappedBossScalingWithOverhaul = true`)**: Removes the `maxHpMultiplier` and `maxDamageMultiplier` ceilings when Overhaul is installed (guarded by a `1,000,000,000 HP` internal float-overflow safety ceiling and the Stage 2 Post-DEF anti-oneshot soft caps), keeping standard caps (`250x`/`25x` and `40x`/`12x`) when Overhaul is absent.
+   - **100% Power Release Normalization**: Reads untransformed DMZ BASE power normalized to 100% Power Release (with and without Overhaul) so suppressing Ki (`5%`–`50%`) cannot cheese boss HP.
+
+2. **Configurable Apotheosis Boss & Miniboss Filter (`[ApotheosisBossFilter]`)**:
    - Filters non-DragonMineZ Apotheosis world invaders (`minecraft:zombie`, `skeleton`, `blaze`, `enderman`, etc.) out of `BossRegistry` and `MinibossRegistry`, keeping `allowedBossNamespaces` (`dragonminez`, `dmzultra`, `dmzrevamp`) and `preservedBossDimensions` (`twilightforest:twilight_forest`, etc.).
    - **26 Bundled Dragon Mine Z Apotheosis Invaders (`data/apotheosis/bosses/dmz_extra/`)**:
      - **Overworld (10):** Bandit, Red Ribbon Soldier, Red Ribbon Robots 1–3, Evil Clones (Krillin, Piccolo, Nappa, Goku, Vegeta).
      - **Namek (`dragonminez:namek`, 8):** Frieza Soldier, Cui, Dodoria, Zarbon, Transformed Zarbon, Recoome, Burter, Jeice.
      - **Nether & Demon Realm (`minecraft:the_nether`, `dragonminez:demon_realm`, 4):** Dr. Gero, Android 19, Cell Jr., Dabura.
      - **The End & Otherworld (`minecraft:the_end`, `dragonminez:otherworld`, 4):** Cooler, Fifth Form Cooler, Full Power Bojack, Hirudegarn.
-   - **Empty-Dimension Safety Fallback (`preserveDimensionIfEmpty = true`)**: Never leaves a dimension with 0 bosses if custom packs disable extra bosses without `apothicdmz`.
-   - **Optional Apotheosis Dependency**: Uses `DmzScalingMixinPlugin` (`IMixinConfigPlugin`) so the mod runs standalone with just DragonMineZ when Apotheosis is not installed.
+   - **Empty-Dimension Safety Fallback (`preserveDimensionIfEmpty = true`)** and **Optional Apotheosis Dependency** (`DmzScalingMixinPlugin`).
 
-2. **Two-Stage DMZ Defense-Aware Hybrid Scaling (`[VanillaMobScaling]`, `[VanillaMinibossScaling]`, `[VanillaBossScaling]`)**:
-   - **Stage 1 (`LivingHurtEvent` @ `HIGHEST`)**: Scales raw outgoing mob/miniboss/boss damage *before* DragonMineZ's `CombatEvent.onLivingHurt` (`HIGH`), so DMZ **Defense (`DEF`), blocking, parry, speed dodge, and evasion** work naturally against scaled bosses.
-   - **Stage 2 (`LivingDamageEvent` @ `HIGH`)**: Enforces the anti-oneshot soft cap (`maxHitPercentOfPlayerHp`) and a separate continuous DoT cap (`maxDotHitPercentOfPlayerHp` for Dragon Breath `AreaEffectCloud`, Wither effect, fire/magic clouds) *after* DMZ Defense reduction.
-   - **Entity Blacklist & Modded Boss Presets**: Blacklists `minecraft:silverfish` and `minecraft:endermite` by default, supports `extraMobNamespaces`, and includes zero-dependency presets for **Iron's Spellbooks**, **Alex's Caves**, **Twilight Forest**, and **Ice & Fire** (plus an opt-in toggle for **L_Ender's Cataclysm**).
+3. **Two-Stage DMZ Defense-Aware Hybrid Scaling & Modded Presets**:
+   - **Stage 1 (`LivingHurtEvent` @ `HIGHEST`)** & **Stage 2 (`LivingDamageEvent` @ `HIGH`)**: Lets DMZ/Overhaul `DEF`, blocking, parry, and evasion operate naturally, then enforces `maxHitPercentOfPlayerHp` (28% / 22%) and `maxDotHitPercentOfPlayerHp` (8% / 6%) for vanilla AND modded continuous breath/beam/AoE attacks (*Ice & Fire* dragon breath, *Twilight Forest* Hydra/Snow Queen/Ur-Ghast, *Alex's Caves* Tremorzilla beam/acid/radiation, *Iron's Spellbooks* breath/fire/poison pools).
+   - **Tamed & Owned Pet Protection (`skipTamedAndOwnedEntities = true`)**: Hatched/tamed *Ice & Fire* dragons, tamed *Tremorzilla*, and player-owned summons (`TamableAnimal` / `OwnableEntity`) never receive new boss scaling and freeze scaling once tamed without stripping any pre-tame power.
+   - **Expanded Optional Mod Presets**: *Twilight Forest* (8 bosses), *Ice & Fire* (3 dragons as bosses + Hydra, Sea Serpent, Cyclops, Gorgon, Dread Lich as mini-bosses), *Iron's Spellbooks* (Dead King & Tyros Fire Boss as bosses + 5 casters as mini-bosses), *Alex's Caves* (Luxtructosaurus & Gum Worm as bosses + Hullbreaker, Forsaken, Tremorzilla as mini-bosses), and an opt-in **L_Ender's Cataclysm** toggle (disabled by default with explicit `damage_cap`/`dps_cap` config warning).
 
-3. **Party Co-op Scaling, Lazy Combat Rescaling & Scaled Boss Mechanics (`[PartyAndCombatScaling]`)**:
-   - Combines nearby party members' untransformed DMZ BASE power (`STRONGEST`, `AVERAGE`, or `NEAREST`) and adds `+35%` bonus HP per extra co-op player (`maxPartyHpBonusMultiplier = 2.5`).
-   - **Lazy Combat Rescaling**: Bosses/minibosses loaded in distant chunks before player stats finish loading automatically re-scale when players enter combat range.
-   - **Scaled End Crystal Healing & Wither Regeneration**: End Crystals and Wither passive regeneration scale proportionally with the boss's HP multiplier so boss mechanics stay meaningful at high DMZ levels.
+4. **Party Co-op Scaling, Lazy Combat Rescaling & Diagnostics (`[PartyAndCombatScaling]`)**:
+   - Co-op party aggregation (`STRONGEST`, `AVERAGE`, `NEAREST`) with `+35%` HP per extra player, lazy combat rescaling, scaled End Crystal healing & Wither passive regen.
    - **In-Game Commands**:
-     - `/dmzscaling status` — displays your live DMZ BASE power and calculated multipliers for Mobs, Warden, Ender Dragon, and Wither.
+     - `/dmzscaling status` — displays `DMZ: OVERHAUL` detection status, live `Power Release %` -> `100%` normalized BASE power breakdown, and live scaling previews.
      - `/dmzscaling bosses` — displays surviving Apotheosis `BossRegistry` counts per dimension.
-     - `/dmzscaling rescale` *(OP level 2)* — forces immediate re-scaling of all bosses/mini-bosses within 128 blocks.
+     - `/dmzscaling rescale` *(OP level 2)* — forces immediate re-scaling of nearby wild bosses/mini-bosses within 128 blocks while safely skipping tamed/owned pets.
 
 ## Build & Self-Test
 

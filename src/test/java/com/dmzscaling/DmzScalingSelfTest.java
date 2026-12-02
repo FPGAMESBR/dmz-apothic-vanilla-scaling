@@ -148,17 +148,33 @@ public final class DmzScalingSelfTest {
                 DmzScalingHelpers.classifyEntityId("minecraft:zombie", true) == DmzScalingHelpers.ScalingTier.VANILLA_MOB);
         assertTrue("Warden classifies as VANILLA_MINIBOSS",
                 DmzScalingHelpers.classifyEntityId("minecraft:warden", true) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
-        assertTrue("Iron's Spellbooks Dead King classifies as VANILLA_MINIBOSS preset",
-                DmzScalingHelpers.classifyEntityId("irons_spellbooks:dead_king", true) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Iron's Spellbooks Dead King promoted to VANILLA_BOSS preset",
+                DmzScalingHelpers.classifyEntityId("irons_spellbooks:dead_king", true) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
+        assertTrue("Iron's Spellbooks Fire Boss (Tyros) classifies as VANILLA_BOSS preset",
+                DmzScalingHelpers.classifyEntityId("irons_spellbooks:fire_boss", true) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
+        assertTrue("Iron's Spellbooks Citadel Keeper classifies as VANILLA_MINIBOSS preset",
+                DmzScalingHelpers.classifyEntityId("irons_spellbooks:citadel_keeper", true) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
         assertTrue("Alex's Caves Tremorzilla classifies as VANILLA_MINIBOSS preset",
                 DmzScalingHelpers.classifyEntityId("alexscaves:tremorzilla", false) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Alex's Caves Gum Worm classifies as VANILLA_BOSS preset",
+                DmzScalingHelpers.classifyEntityId("alexscaves:gum_worm", true) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
         assertTrue("Ender Dragon classifies as VANILLA_BOSS",
                 DmzScalingHelpers.classifyEntityId("minecraft:ender_dragon", false) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
         assertTrue("Twilight Forest Hydra classifies as VANILLA_BOSS preset",
                 DmzScalingHelpers.classifyEntityId("twilightforest:hydra", false) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
         assertTrue("Ice & Fire Dragon classifies as VANILLA_BOSS preset",
                 DmzScalingHelpers.classifyEntityId("iceandfire:fire_dragon", false) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
-        assertTrue("Cataclysm Ignis excluded by default because Cataclysm has own damageCap",
+        assertTrue("Ice & Fire Hydra classifies as VANILLA_MINIBOSS preset",
+                DmzScalingHelpers.classifyEntityId("iceandfire:hydra", false) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Ice & Fire Sea Serpent classifies as VANILLA_MINIBOSS preset",
+                DmzScalingHelpers.classifyEntityId("iceandfire:sea_serpent", false) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Ice & Fire Cyclops classifies as VANILLA_MINIBOSS preset",
+                DmzScalingHelpers.classifyEntityId("iceandfire:cyclops", false) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Ice & Fire Gorgon classifies as VANILLA_MINIBOSS preset",
+                DmzScalingHelpers.classifyEntityId("iceandfire:gorgon", false) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Ice & Fire Dread Lich classifies as VANILLA_MINIBOSS preset",
+                DmzScalingHelpers.classifyEntityId("iceandfire:dread_lich", false) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        assertTrue("Cataclysm Ignis excluded by default because Cataclysm has own damageCap/dpsCap",
                 DmzScalingHelpers.classifyEntityId("cataclysm:ignis", false) == DmzScalingHelpers.ScalingTier.NONE);
 
         // 6. Party Scaling (STRONGEST, AVERAGE, NEAREST + Bonus HP per Extra Player)
@@ -200,11 +216,58 @@ public final class DmzScalingSelfTest {
         assertNear("Warden late HP = 20x", wardenLate.hpMultiplier(), 20.0, 0.001);
 
         DmzScalingHelpers.ComputedScaling dragonGodKi = DmzScalingHelpers.computeVanillaBossScaling(
-                200.0, new DmzScalingHelpers.PlayerBasePower(2000, 5000.0, 5000.0));
-        assertNear("Dragon GodKi HP capped at 250x", dragonGodKi.hpMultiplier(), 250.0, 0.001);
-        assertNear("Dragon GodKi Dmg capped at 25x", dragonGodKi.damageMultiplier(), 25.0, 0.001);
+                200.0, new DmzScalingHelpers.PlayerBasePower(2000, 5000.0, 5000.0), false);
+        assertNear("Dragon GodKi HP capped at 250x without Overhaul", dragonGodKi.hpMultiplier(), 250.0, 0.001);
+        assertNear("Dragon GodKi Dmg capped at 25x without Overhaul", dragonGodKi.damageMultiplier(), 25.0, 0.001);
 
-        // 8. Two-Stage Damage Scaling (Pre-DEF @ HIGHEST + Post-DEF Soft Cap @ HIGH) & DoT Cap
+        // 7b. DMZ: OVERHAUL (dmzrevamp) Compatibility — SPD Fix, Power Release Normalization, Uncapped HP/DMG
+        assertTrue("Pet protection enabled by default", DmzScalingConfig.isSkipTamedAndOwnedEntities());
+        assertTrue("Auto-detect DMZ Overhaul enabled by default", DmzScalingConfig.isAutoDetectDmzOverhaul());
+        assertTrue("Uncapped boss scaling with Overhaul enabled by default", DmzScalingConfig.isUncappedBossScalingWithOverhaul());
+        assertTrue("shouldIgnoreStrikeAsSpeed true when revampLoaded", DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(true));
+        assertFalse("shouldIgnoreStrikeAsSpeed false when revamp not loaded", DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(false));
+        assertTrue("Overhaul uncapped mode active when revampLoaded", DmzScalingHelpers.isEffectiveOverhaulUncappedMode(true));
+        assertFalse("Overhaul uncapped mode inactive when revamp not loaded", DmzScalingHelpers.isEffectiveOverhaulUncappedMode(false));
+
+        // Power Release normalization (5% suppressed, 50%, 100%, 150% overcharge, 0% guard, fist base 1.0 guard)
+        assertNear("Melee at 5% release (51.0) normalizes back to 1001.0",
+                DmzScalingHelpers.normalizeForPowerRelease(51.0, 5, 1.0), 1001.0, 0.001);
+        assertNear("Melee at 150% overcharge (1501.0) normalizes back to 1001.0",
+                DmzScalingHelpers.normalizeForPowerRelease(1501.0, 150, 1.0), 1001.0, 0.001);
+        assertNear("Ki at 5% release (50.0) normalizes back to 1000.0",
+                DmzScalingHelpers.normalizeForPowerRelease(50.0, 5, 0.0), 1000.0, 0.001);
+        assertNear("Level 1 fist (1.0) at 5% release is NOT inflated",
+                DmzScalingHelpers.normalizeForPowerRelease(1.0, 5, 1.0), 1.0, 0.001);
+        assertNear("0% release safely returns raw value without NaN/Inf",
+                DmzScalingHelpers.normalizeForPowerRelease(42.0, 0, 1.0), 42.0, 0.001);
+
+        // SPD vs Strike fix
+        double offenseWithOverhaul = DmzScalingHelpers.computeBaseOffense(51.0, 50000.0, 40.0, 5, true);
+        assertNear("With Overhaul active, 50,000 Speed (Strike slot) is IGNORED and 5% Melee normalizes to 1001",
+                offenseWithOverhaul, 1001.0, 0.01);
+        double offenseWithoutOverhaul = DmzScalingHelpers.computeBaseOffense(51.0, 250.0, 40.0, 5, false);
+        assertNear("Without Overhaul, Strike at 5% release (250) normalizes to 5000 and is used",
+                offenseWithoutOverhaul, 5000.0, 0.01);
+
+        // Uncapped Boss & Miniboss scaling under Overhaul + 1B HP float-overflow safety ceiling
+        DmzScalingHelpers.ComputedScaling dragonOverhaul = DmzScalingHelpers.computeVanillaBossScaling(
+                200.0, new DmzScalingHelpers.PlayerBasePower(50000, 100000.0, 20000.0), true);
+        assertNear("Overhaul Dragon uncapped HP = 900,000 (4500x of 200 HP)", dragonOverhaul.hpMultiplier(), 4500.0, 0.01);
+        assertTrue("Overhaul Dragon uncapped DMG exceeds standard 25x cap", dragonOverhaul.damageMultiplier() > 100.0);
+
+        DmzScalingHelpers.ComputedScaling wardenOverhaul = DmzScalingHelpers.computeVanillaMinibossScaling(
+                500.0, new DmzScalingHelpers.PlayerBasePower(50000, 100000.0, 20000.0), true);
+        assertNear("Overhaul Warden uncapped HP = 400,000 (800x of 500 HP)", wardenOverhaul.hpMultiplier(), 800.0, 0.01);
+        assertTrue("Overhaul Warden uncapped DMG exceeds standard 12x cap", wardenOverhaul.damageMultiplier() > 50.0);
+
+        DmzScalingHelpers.ComputedScaling dragonSafetyCap = DmzScalingHelpers.computeVanillaBossScaling(
+                200.0, new DmzScalingHelpers.PlayerBasePower(1000000, 1.0E9, 1.0E12), true);
+        assertNear("Overhaul float-overflow safety ceiling caps Dragon at 1B HP (5,000,000x)",
+                dragonSafetyCap.hpMultiplier() * 200.0, DmzScalingHelpers.SAFE_MAX_ENTITY_HP, 1.0);
+        assertTrue("Overhaul DMG multiplier remains finite under extreme stats",
+                Double.isFinite(dragonSafetyCap.damageMultiplier()) && dragonSafetyCap.damageMultiplier() <= DmzScalingHelpers.SAFE_MAX_DMG_MULTIPLIER);
+
+        // 8. Two-Stage Damage Scaling (Pre-DEF @ HIGHEST + Post-DEF Soft Cap @ HIGH) & Expanded Modded DoT Cap
         float rawHit = 15.0f;
         float preDef = DmzScalingHelpers.computePreDefenseScaledDamage(rawHit, 20.0, false);
         assertNear("Stage 1 scales 15 -> 300 before DMZ DEF", preDef, 300.0, 0.01);
@@ -219,10 +282,25 @@ public final class DmzScalingSelfTest {
         float wardenAttrMelee = DmzScalingHelpers.computeScaledHitDamage(300.0f, 10.0, true, 400.0f, 0.22);
         assertNear("Warden attribute-scaled 300 melee soft-capped to 22% of 400 HP = 88", wardenAttrMelee, 88.0, 0.01);
 
-        // Continuous DoT detection & lower DoT soft cap (8% vs 28%)
+        // Continuous DoT detection (Vanilla + Ice&Fire + TwilightForest + Alex's Caves + Iron's Spellbooks)
         assertTrue("dragonBreath detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("dragonBreath"));
         assertTrue("wither detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("wither"));
+        assertTrue("Ice & Fire dragon_fire detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("dragon_fire"));
+        assertTrue("Ice & Fire dragon_ice detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("dragon_ice"));
+        assertTrue("Ice & Fire dragon_lightning detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("dragon_lightning"));
+        assertTrue("Twilight Forest hydraFire detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("twilightforest.hydraFire"));
+        assertTrue("Twilight Forest chillingBreath detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("twilightforest.chillingBreath"));
+        assertTrue("Twilight Forest ghastTear detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("twilightforest.ghastTear"));
+        assertTrue("Twilight Forest acid_rain detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("twilightforest.acid_rain"));
+        assertTrue("Alex's Caves tremorzilla_beam detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("tremorzilla_beam"));
+        assertTrue("Alex's Caves acid detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("acid"));
+        assertTrue("Alex's Caves radiation detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("radiation"));
+        assertTrue("Iron's Spellbooks dragon_breath_pool detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("dragon_breath_pool"));
+        assertTrue("Iron's Spellbooks fire_field detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("fire_field"));
+        assertTrue("Iron's Spellbooks poison_cloud detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("poison_cloud"));
         assertFalse("mob melee not detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("mob"));
+        assertFalse("Twilight Forest hydraBite not detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("twilightforest.hydraBite"));
+        assertFalse("Alex's Caves forsaken_sonic_boom not detected as DoT", DmzScalingHelpers.isContinuousDotMsgId("forsaken_sonic_boom"));
         float dotCapped = DmzScalingHelpers.applyPostDefenseSoftCap(90.0f, 6.0f, 400.0f, 0.08);
         assertNear("Dragon breath DoT capped at 8% of 400 HP = 32", dotCapped, 32.0, 0.01);
 
