@@ -1,8 +1,11 @@
 package com.dmzscaling;
 
+import com.dragonminez.common.quest.Difficulty;
+import com.dragonminez.common.quest.PlayerQuestData;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
+import net.minecraftforge.fml.ModList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -30,6 +33,8 @@ import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,6 +57,7 @@ public final class VanillaScalingEvents {
     public static final String TAG_DMG_MULT = "dmzscaling.dmg_mult";
     public static final String TAG_SAMPLE_LVL = "dmzscaling.sample_lvl";
     public static final String TAG_PARTY_SIZE = "dmzscaling.party_size";
+    public static final String TAG_DIFFICULTY_LABEL = "dmzscaling.difficulty_label";
     public static final String TAG_WITHER_TOPPED = "dmzscaling.wither_topped";
     public static final String TAG_LAST_RAW_DMG = "dmzscaling.last_raw_dmg";
     private static final String APOTH_BOSS_TAG = "apoth.boss";
@@ -172,15 +178,22 @@ public final class VanillaScalingEvents {
         }
 
         double safeMaxHpMult = Math.max(1.0, DmzScalingHelpers.SAFE_MAX_ENTITY_HP / vanillaHp);
+        DmzScalingHelpers.DifficultyScale diff = sample.aggregatedPower().safeDifficulty();
+        double diffHpFactor = (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()
+                && Double.isFinite(diff.hpMultiplier()) && diff.hpMultiplier() > 1.0)
+                ? diff.hpMultiplier()
+                : 1.0;
+
         double tierMaxHpMult;
         if (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB) {
-            tierMaxHpMult = DmzScalingConfig.getMobMaxHpMult();
+            tierMaxHpMult = DmzScalingConfig.getMobMaxHpMult() * diffHpFactor;
         } else if (uncappedOverhaul) {
             tierMaxHpMult = safeMaxHpMult;
         } else {
-            tierMaxHpMult = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
+            double rawTierCap = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
                     ? DmzScalingConfig.getBossMaxHpMult()
                     : DmzScalingConfig.getMinibossMaxHpMult();
+            tierMaxHpMult = Math.min(safeMaxHpMult, rawTierCap * diffHpFactor);
         }
 
         DmzScalingHelpers.ComputedScaling scaling = (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB)
@@ -192,7 +205,7 @@ public final class VanillaScalingEvents {
                         DmzScalingConfig.getMaxPartyHpBonusMultiplier(),
                         tierMaxHpMult
                 );
-        if (uncappedOverhaul && scaling.hpMultiplier() > safeMaxHpMult) {
+        if (scaling.hpMultiplier() > safeMaxHpMult) {
             scaling = new DmzScalingHelpers.ComputedScaling(
                     scaling.tier(),
                     safeMaxHpMult,
@@ -202,8 +215,12 @@ public final class VanillaScalingEvents {
             );
         }
 
-        if (maxHpAttr != null && scaling.hpMultiplier() > 1.001) {
-            replacePermanentModifier(maxHpAttr, HP_MOD_ID, "dmzscaling_hp", scaling.hpMultiplier() - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
+        if (maxHpAttr != null) {
+            if (scaling.hpMultiplier() > 1.001) {
+                replacePermanentModifier(maxHpAttr, HP_MOD_ID, "dmzscaling_hp", scaling.hpMultiplier() - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
+            } else if (maxHpAttr.m_22111_(HP_MOD_ID) != null) {
+                maxHpAttr.m_22120_(HP_MOD_ID);
+            }
             float newMax = living.m_21233_();
             if (living instanceof WitherBoss wither && wither.m_31502_() > 0) {
                 living.m_21153_(Math.max(1.0f, newMax / 3.0f));
@@ -213,8 +230,12 @@ public final class VanillaScalingEvents {
         }
 
         AttributeInstance atkAttr = living.m_21051_(Attributes.f_22281_);
-        if (atkAttr != null && scaling.damageMultiplier() > 1.001) {
-            replacePermanentModifier(atkAttr, DMG_MOD_ID, "dmzscaling_dmg", scaling.damageMultiplier() - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
+        if (atkAttr != null) {
+            if (scaling.damageMultiplier() > 1.001) {
+                replacePermanentModifier(atkAttr, DMG_MOD_ID, "dmzscaling_dmg", scaling.damageMultiplier() - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
+            } else if (atkAttr.m_22111_(DMG_MOD_ID) != null) {
+                atkAttr.m_22120_(DMG_MOD_ID);
+            }
         }
 
         if (scaling.bonusArmor() > 0.01) {
@@ -238,6 +259,7 @@ public final class VanillaScalingEvents {
         pdata.m_128347_(TAG_DMG_MULT, scaling.damageMultiplier());
         pdata.m_128405_(TAG_SAMPLE_LVL, sample.aggregatedPower().dmzLevel());
         pdata.m_128405_(TAG_PARTY_SIZE, Math.max(1, sample.partyCount()));
+        pdata.m_128359_(TAG_DIFFICULTY_LABEL, (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) ? diff.label() : "");
 
         if (forceAnnounce && sample.foundLoadedPlayer()) {
             maybeAnnounceBoss(level, living, pdata, true);
@@ -503,12 +525,16 @@ public final class VanillaScalingEvents {
         double dmgMult = pdata.m_128459_(TAG_DMG_MULT);
         int sampleLvl = Math.max(1, pdata.m_128451_(TAG_SAMPLE_LVL));
         int partySize = Math.max(1, pdata.m_128451_(TAG_PARTY_SIZE));
+        String diffLabel = pdata.m_128461_(TAG_DIFFICULTY_LABEL);
+        String diffSegment = (diffLabel != null && !diffLabel.isBlank() && !"Normal".equalsIgnoreCase(diffLabel))
+                ? " | " + diffLabel
+                : "";
         int maxHp = Math.round(boss.m_21233_());
         String bossName = boss.m_5446_().getString();
 
         String msg = String.format(
-                "§5[DMZ Scaling] §d%s §7-> §c%,d HP §8(x%.1f HP | x%.1f DMG | DMZ Lv.%d | %dP)",
-                bossName, maxHp, hpMult, dmgMult, sampleLvl, partySize
+                "§5[DMZ Scaling] §d%s §7-> §c%,d HP §8(x%.1f HP | x%.1f DMG | DMZ Lv.%d%s | %dP)",
+                bossName, maxHp, hpMult, dmgMult, sampleLvl, diffSegment, partySize
         );
         Component comp = Component.m_237113_(msg);
         double rangeSq = 96.0 * 96.0;
@@ -659,7 +685,13 @@ public final class VanillaScalingEvents {
                     powerRelease,
                     ignoreStrikeAsSpeed
             );
-            DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(dmzLevel, baseMaxHp, baseOffense);
+            DmzScalingHelpers.DifficultyScale difficulty = readPlayerDifficulty(player, data);
+            DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(
+                    dmzLevel,
+                    baseMaxHp,
+                    baseOffense,
+                    difficulty
+            );
             return new DmzScalingHelpers.PlayerPowerDiagnostics(
                     power,
                     powerRelease,
@@ -672,6 +704,116 @@ public final class VanillaScalingEvents {
             );
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    public static DmzScalingHelpers.DifficultyScale readPlayerDifficulty(ServerPlayer player, StatsData data) {
+        try {
+            PlayerQuestData questData = (data != null) ? data.getPlayerQuestData() : null;
+            if (questData == null || !questData.isDifficultyChosen()) {
+                return DmzScalingHelpers.DifficultyScale.UNSELECTED;
+            }
+            Difficulty storyDiff = questData.getDifficulty();
+            if (storyDiff == null) {
+                storyDiff = Difficulty.NORMAL;
+            }
+            double storyHp = storyDiff.hpMultiplier();
+            double storyDmg = storyDiff.damageMultiplier();
+            boolean storyAtLeastHard = storyDiff.ordinal() >= Difficulty.HARD.ordinal();
+            double hardHp = Difficulty.HARD.hpMultiplier();
+            double hardDmg = Difficulty.HARD.damageMultiplier();
+
+            UltraDifficultyBridge.UltraTierReading ultra = storyAtLeastHard
+                    ? UltraDifficultyBridge.readCurrentTier(player)
+                    : UltraDifficultyBridge.UltraTierReading.NONE;
+
+            return DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                    true,
+                    storyDiff.name(),
+                    storyHp,
+                    storyDmg,
+                    storyAtLeastHard,
+                    hardHp,
+                    hardDmg,
+                    ultra.above(),
+                    ultra.id(),
+                    ultra.health(),
+                    ultra.damage()
+            );
+        } catch (Throwable ignored) {
+            return DmzScalingHelpers.DifficultyScale.UNSELECTED;
+        }
+    }
+
+    /**
+     * Zero-dependency cached reflection bridge for DMZ Ultra's optional Beyond Hard tiers
+     * (com.dmzultra.diffplus.Difficulty.current(Player) -> Difficulty$Tier).
+     * Compatible with both DMZ Ultra 0.6.x and 0.7.0+.
+     */
+    private static final class UltraDifficultyBridge {
+        private record UltraTierReading(boolean above, String id, double health, double damage) {
+            static final UltraTierReading NONE = new UltraTierReading(false, "standard", 1.0, 1.0);
+        }
+
+        private static volatile boolean initialized = false;
+        private static volatile boolean available = false;
+        private static Method currentMethod;
+        private static Method aboveMethod;
+        private static Field idField;
+        private static Field healthField;
+        private static Field damageField;
+
+        private static void ensureInit() {
+            if (initialized) {
+                return;
+            }
+            synchronized (UltraDifficultyBridge.class) {
+                if (initialized) {
+                    return;
+                }
+                try {
+                    ModList mods = ModList.get();
+                    if (mods != null && mods.isLoaded("dmzultra")) {
+                        Class<?> diffClass = Class.forName("com.dmzultra.diffplus.Difficulty");
+                        Class<?> tierClass = Class.forName("com.dmzultra.diffplus.Difficulty$Tier");
+                        currentMethod = diffClass.getMethod("current", Player.class);
+                        aboveMethod = tierClass.getMethod("above");
+                        idField = tierClass.getField("id");
+                        healthField = tierClass.getField("health");
+                        damageField = tierClass.getField("damage");
+                        available = true;
+                    }
+                } catch (Throwable ignored) {
+                    available = false;
+                }
+                initialized = true;
+            }
+        }
+
+        static UltraTierReading readCurrentTier(ServerPlayer player) {
+            if (player == null) {
+                return UltraTierReading.NONE;
+            }
+            ensureInit();
+            if (!available) {
+                return UltraTierReading.NONE;
+            }
+            try {
+                Object tier = currentMethod.invoke(null, player);
+                if (tier == null) {
+                    return UltraTierReading.NONE;
+                }
+                boolean above = Boolean.TRUE.equals(aboveMethod.invoke(tier));
+                if (!above) {
+                    return UltraTierReading.NONE;
+                }
+                String id = String.valueOf(idField.get(tier));
+                double hp = healthField.getDouble(tier);
+                double dmg = damageField.getDouble(tier);
+                return new UltraTierReading(true, id, hp, dmg);
+            } catch (Throwable ignored) {
+                return UltraTierReading.NONE;
+            }
         }
     }
 

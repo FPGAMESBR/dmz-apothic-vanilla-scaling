@@ -88,6 +88,10 @@ public final class DmzScalingConfig {
     public static final ForgeConfigSpec.BooleanValue AUTO_DETECT_DMZ_OVERHAUL;
     public static final ForgeConfigSpec.BooleanValue UNCAPPED_BOSS_SCALING_WITH_OVERHAUL;
 
+    // --- [DifficultyScaling] ---
+    public static final ForgeConfigSpec.BooleanValue ENABLE_DIFFICULTY_SCALING;
+    public static final ForgeConfigSpec.BooleanValue DIFFICULTY_AFFECTS_NORMAL_MOBS;
+
     // Default Lists
     public static final List<String> DEFAULT_ALLOWED_BOSS_NAMESPACES = List.of("dragonminez", "dmzultra", "dmzrevamp");
     public static final List<String> DEFAULT_PRESERVED_BOSS_DIMS = List.of("twilightforest:twilight_forest");
@@ -471,6 +475,22 @@ public final class DmzScalingConfig {
 
         b.pop();
 
+        b.comment(
+                "Multiplies mob, mini-boss, and boss scaling by the player's chosen story difficulty:",
+                "Supports DragonMine Z (Easy 0.75x/0.5x, Normal 1x/1x, Hard 2x/1.5x), DMZ Ultra Beyond Hard (Very Hard 2.5x/1.68x, Extreme 3.1x/1.88x, Legendary 3.8x/2.07x, Ultra Instinct 4.6x/2.25x),",
+                "and DMZ: OVERHAUL (Nightmare 4x/2.5x, You Must DIE 8x/5x). Uses normal 1.0x scaling while the player has not chosen a difficulty yet (clicked LATER)."
+        ).push("DifficultyScaling");
+
+        ENABLE_DIFFICULTY_SCALING = b
+                .comment("When true, applies the chosen DMZ / DMZ Ultra / DMZ: OVERHAUL difficulty HP and damage multipliers to scaled bosses & mini-bosses (and normal mobs if difficultyAffectsNormalMobs is true).")
+                .define("enableDifficultyScaling", true);
+
+        DIFFICULTY_AFFECTS_NORMAL_MOBS = b
+                .comment("When true and enableDifficultyScaling is true, normal hostile mobs (VanillaMobScaling) also scale with the chosen story difficulty.")
+                .define("difficultyAffectsNormalMobs", true);
+
+        b.pop();
+
         SPEC = b.build();
     }
 
@@ -598,6 +618,8 @@ public final class DmzScalingConfig {
     public static boolean isSkipTamedAndOwnedEntities() { return safeBool(SKIP_TAMED_AND_OWNED_ENTITIES, true); }
     public static boolean isAutoDetectDmzOverhaul() { return safeBool(AUTO_DETECT_DMZ_OVERHAUL, true); }
     public static boolean isUncappedBossScalingWithOverhaul() { return safeBool(UNCAPPED_BOSS_SCALING_WITH_OVERHAUL, true); }
+    public static boolean isEnableDifficultyScaling() { return safeBool(ENABLE_DIFFICULTY_SCALING, true); }
+    public static boolean isDifficultyAffectsNormalMobs() { return safeBool(DIFFICULTY_AFFECTS_NORMAL_MOBS, true); }
 
     public static boolean isBlacklistedEntity(String entityId) {
         if (entityId == null || entityId.isEmpty()) {

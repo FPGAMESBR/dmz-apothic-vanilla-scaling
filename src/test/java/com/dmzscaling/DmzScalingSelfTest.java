@@ -311,6 +311,91 @@ public final class DmzScalingSelfTest {
         float witherHeal = DmzScalingHelpers.computeScaledWitherPassiveHeal(1.0f, 80.0, 24000.0f, 0.50, 0.005);
         assertTrue("Scaled Wither passive regen > 20 HP/s and <= 120 HP/s (0.5% cap)", witherHeal > 20.0f && witherHeal <= 120.0f);
 
+        // 10. Story Difficulty Scaling (DMZ Easy/Normal/Hard + DMZ Ultra Beyond Hard + DMZ: OVERHAUL Nightmare/You Must DIE + LATER unselected)
+        assertTrue("Difficulty scaling enabled by default", DmzScalingConfig.isEnableDifficultyScaling());
+        assertTrue("Difficulty affects normal mobs by default", DmzScalingConfig.isDifficultyAffectsNormalMobs());
+
+        DmzScalingHelpers.DifficultyScale diffUnselected = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                false, "HARD", 2.0, 1.5, true, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5);
+        assertFalse("Unselected (LATER) marks chosen=false", diffUnselected.chosen());
+        assertNear("Unselected HP stays 1.0x", diffUnselected.hpMultiplier(), 1.0, 0.001);
+        assertNear("Unselected DMG stays 1.0x", diffUnselected.damageMultiplier(), 1.0, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffEasy = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "EASY", 0.75, 0.5, false, 2.0, 1.5, false, "standard", 1.0, 1.0);
+        assertNear("Easy HP 0.75x", diffEasy.hpMultiplier(), 0.75, 0.001);
+        assertNear("Easy DMG 0.50x", diffEasy.damageMultiplier(), 0.50, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffHard = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "HARD", 2.0, 1.5, true, 2.0, 1.5, false, "standard", 1.0, 1.0);
+        assertNear("Hard HP 2.0x", diffHard.hpMultiplier(), 2.0, 0.001);
+        assertNear("Hard DMG 1.5x", diffHard.damageMultiplier(), 1.5, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffExtreme = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "HARD", 2.0, 1.5, true, 2.0, 1.5, true, "extreme", 1.55, 1.25);
+        assertTrue("Extreme label shows DMZ Ultra", "Extreme (DMZ Ultra)".equals(diffExtreme.label()));
+        assertNear("Extreme HP 2.0 * 1.55 = 3.10x", diffExtreme.hpMultiplier(), 3.10, 0.001);
+        assertNear("Extreme DMG 1.5 * 1.25 = 1.875x", diffExtreme.damageMultiplier(), 1.875, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffUI = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "HARD", 2.0, 1.5, true, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5);
+        assertTrue("Ultra Instinct label shows DMZ Ultra", "Ultra Instinct (DMZ Ultra)".equals(diffUI.label()));
+        assertNear("Ultra Instinct HP 2.0 * 2.3 = 4.60x", diffUI.hpMultiplier(), 4.60, 0.001);
+        assertNear("Ultra Instinct DMG 1.5 * 1.5 = 2.25x", diffUI.damageMultiplier(), 2.25, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffNightmare = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "NIGHTMARE", 4.0, 2.5, true, 2.0, 1.5, false, "standard", 1.0, 1.0);
+        assertTrue("Nightmare label", "Nightmare".equals(diffNightmare.label()));
+        assertNear("Nightmare HP 4.0x", diffNightmare.hpMultiplier(), 4.0, 0.001);
+        assertNear("Nightmare DMG 2.5x", diffNightmare.damageMultiplier(), 2.5, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffNightmarePlusUI = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "NIGHTMARE", 4.0, 2.5, true, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5);
+        assertNear("Nightmare + UI uses max(4.0, 4.6) = 4.6x (no double multiply!)", diffNightmarePlusUI.hpMultiplier(), 4.6, 0.001);
+        assertNear("Nightmare + UI uses max(2.5, 2.25) = 2.5x", diffNightmarePlusUI.damageMultiplier(), 2.5, 0.001);
+
+        DmzScalingHelpers.DifficultyScale diffYmd = DmzScalingHelpers.combineStoryAndUltraDifficulty(
+                true, "YOU_MUST_DIE", 8.0, 5.0, true, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5);
+        assertTrue("You Must DIE label preserved", "You Must DIE".equals(diffYmd.label()));
+        assertNear("You Must DIE HP 8.0x", diffYmd.hpMultiplier(), 8.0, 0.001);
+        assertNear("You Must DIE DMG 5.0x", diffYmd.damageMultiplier(), 5.0, 0.001);
+
+        // End-to-end scaling effect on Mobs and Bosses across difficulties
+        DmzScalingHelpers.PlayerBasePower pNormal = new DmzScalingHelpers.PlayerBasePower(200, 600.0, 100.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        DmzScalingHelpers.PlayerBasePower pUnselected = new DmzScalingHelpers.PlayerBasePower(200, 600.0, 100.0, diffUnselected);
+        DmzScalingHelpers.PlayerBasePower pEasy = new DmzScalingHelpers.PlayerBasePower(200, 600.0, 100.0, diffEasy);
+        DmzScalingHelpers.PlayerBasePower pHard = new DmzScalingHelpers.PlayerBasePower(200, 600.0, 100.0, diffHard);
+        DmzScalingHelpers.PlayerBasePower pYmd = new DmzScalingHelpers.PlayerBasePower(200, 600.0, 100.0, diffYmd);
+
+        DmzScalingHelpers.ComputedScaling dNorm = DmzScalingHelpers.computeVanillaBossScaling(200.0, pNormal, false);
+        DmzScalingHelpers.ComputedScaling dUnsel = DmzScalingHelpers.computeVanillaBossScaling(200.0, pUnselected, false);
+        DmzScalingHelpers.ComputedScaling dEasy = DmzScalingHelpers.computeVanillaBossScaling(200.0, pEasy, false);
+        DmzScalingHelpers.ComputedScaling dHard = DmzScalingHelpers.computeVanillaBossScaling(200.0, pHard, false);
+        DmzScalingHelpers.ComputedScaling dYmd = DmzScalingHelpers.computeVanillaBossScaling(200.0, pYmd, true);
+
+        assertNear("Unselected Dragon matches Normal HP exactly", dUnsel.hpMultiplier(), dNorm.hpMultiplier(), 0.001);
+        assertNear("Unselected Dragon matches Normal DMG exactly", dUnsel.damageMultiplier(), dNorm.damageMultiplier(), 0.001);
+        assertNear("Easy Dragon scales HP by 0.75x", dEasy.hpMultiplier(), dNorm.hpMultiplier() * 0.75, 0.01);
+        assertNear("Easy Dragon scales DMG by 0.50x", dEasy.damageMultiplier(), dNorm.damageMultiplier() * 0.50, 0.01);
+        assertNear("Hard Dragon scales HP by 2.0x", dHard.hpMultiplier(), dNorm.hpMultiplier() * 2.0, 0.01);
+        assertNear("Hard Dragon scales DMG by 1.5x", dHard.damageMultiplier(), dNorm.damageMultiplier() * 1.5, 0.01);
+        assertNear("You Must DIE Dragon scales HP by 8.0x", dYmd.hpMultiplier(), dNorm.hpMultiplier() * 8.0, 0.01);
+        assertNear("You Must DIE Dragon scales DMG by 5.0x", dYmd.damageMultiplier(), dNorm.damageMultiplier() * 5.0, 0.01);
+
+        // Normal mob difficulty scaling (Easy stays >= 1.0x, Hard = 2.0x)
+        DmzScalingHelpers.ComputedScaling mobNorm = DmzScalingHelpers.computeVanillaMobScaling(pNormal);
+        DmzScalingHelpers.ComputedScaling mobHard = DmzScalingHelpers.computeVanillaMobScaling(pHard);
+        DmzScalingHelpers.ComputedScaling mobEasyLv1 = DmzScalingHelpers.computeVanillaMobScaling(
+                new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, diffEasy));
+        assertNear("Hard Mob HP is 2.0x Normal Mob HP", mobHard.hpMultiplier(), mobNorm.hpMultiplier() * 2.0, 0.01);
+        assertTrue("Easy Lv1 Mob DMG never drops below 1.0x vanilla", mobEasyLv1.damageMultiplier() >= 1.0);
+
+        // Party aggregation preserves hardest chosen difficulty in STRONGEST mode
+        DmzScalingHelpers.PlayerBasePower partyDiff = DmzScalingHelpers.aggregatePartyPower(
+                List.of(pUnselected, pYmd), "STRONGEST");
+        assertTrue("STRONGEST party picks chosen You Must DIE difficulty over unselected",
+                partyDiff.safeDifficulty().chosen() && "You Must DIE".equals(partyDiff.safeDifficulty().label()));
+
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
 }

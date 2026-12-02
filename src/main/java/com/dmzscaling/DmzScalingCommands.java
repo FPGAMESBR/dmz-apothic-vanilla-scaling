@@ -67,9 +67,20 @@ public final class DmzScalingCommands {
                 ? String.format("Melee %.1f | Ki %.1f | Strike IGNORED [SPD]", diag.normalizedMelee(), diag.normalizedKi())
                 : String.format("Melee %.1f | Strike %.1f | Ki %.1f", diag.normalizedMelee(), diag.normalizedStrike(), diag.normalizedKi());
 
+        DmzScalingHelpers.DifficultyScale diff = power.safeDifficulty();
+        String diffStatus;
+        if (!DmzScalingConfig.isEnableDifficultyScaling()) {
+            diffStatus = "§8Disabled in config §7(1.00x)";
+        } else if (!diff.chosen()) {
+            diffStatus = "§7Not Selected §8(Normal 1.00x until chosen)";
+        } else {
+            diffStatus = String.format("§e%s §8(x%.2f HP | x%.2f DMG)", diff.label(), diff.hpMultiplier(), diff.damageMultiplier());
+        }
+
         String header = String.format(
                 "§5=== [DMZ Apothic & Vanilla Scaling v1.2.0] ===\n"
                         + "§7DMZ: OVERHAUL: %s\n"
+                        + "§7Story Difficulty: %s\n"
                         + "§7Player BASE Power: §eLv.%d §8| §cBase MaxHP: %.0f §8| §6Base Offense: %.1f §8(Release %d%% -> 100%%)\n"
                         + "§7Normalized Offense: §f%s\n"
                         + "§7Party Mode: §b%s §8(+%.0f%% HP/extra player, cap %.1fx | Pets Protected: %s)\n"
@@ -78,6 +89,7 @@ public final class DmzScalingCommands {
                         + "§7- §dEnder Dragon (200 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Cap %.0f%% | DoT %.0f%%)\n"
                         + "§7- §dWither Boss (300 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Regen Scaled: %s)",
                 overhaulStatus,
+                diffStatus,
                 power.dmzLevel(), power.baseMaxHp(), power.baseOffense(), diag.powerReleasePercent(),
                 offenseBreakdown,
                 DmzScalingConfig.getPartyScalingMode(),

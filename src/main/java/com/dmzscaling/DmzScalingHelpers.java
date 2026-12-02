@@ -43,8 +43,31 @@ public final class DmzScalingHelpers {
         VANILLA_BOSS
     }
 
-    public record PlayerBasePower(int dmzLevel, double baseMaxHp, double baseOffense) {
-        public static final PlayerBasePower VANILLA_DEFAULT = new PlayerBasePower(1, 20.0, 4.0);
+    public record DifficultyScale(
+            boolean chosen,
+            String label,
+            double hpMultiplier,
+            double damageMultiplier
+    ) {
+        public static final DifficultyScale UNSELECTED = new DifficultyScale(false, "Not Selected (Normal)", 1.0, 1.0);
+        public static final DifficultyScale NORMAL = new DifficultyScale(true, "Normal", 1.0, 1.0);
+    }
+
+    public record PlayerBasePower(
+            int dmzLevel,
+            double baseMaxHp,
+            double baseOffense,
+            DifficultyScale difficulty
+    ) {
+        public static final PlayerBasePower VANILLA_DEFAULT = new PlayerBasePower(1, 20.0, 4.0, DifficultyScale.UNSELECTED);
+
+        public PlayerBasePower(int dmzLevel, double baseMaxHp, double baseOffense) {
+            this(dmzLevel, baseMaxHp, baseOffense, DifficultyScale.NORMAL);
+        }
+
+        public DifficultyScale safeDifficulty() {
+            return (difficulty != null) ? difficulty : DifficultyScale.UNSELECTED;
+        }
     }
 
     public record PlayerPowerDiagnostics(
@@ -458,17 +481,40 @@ public final class DmzScalingHelpers {
             long sumLvl = 0;
             double sumHp = 0.0;
             double sumOff = 0.0;
+            double sumDiffHp = 0.0;
+            double sumDiffDmg = 0.0;
+            boolean anyChosen = false;
+            String firstLabel = null;
+            boolean sameLabel = true;
             for (PlayerBasePower p : partyPowers) {
                 sumLvl += Math.max(1, p.dmzLevel());
                 sumHp += Math.max(20.0, p.baseMaxHp());
                 sumOff += Math.max(4.0, p.baseOffense());
+                DifficultyScale d = p.safeDifficulty();
+                if (d.chosen()) {
+                    anyChosen = true;
+                }
+                sumDiffHp += d.chosen() ? sanitizePositive(d.hpMultiplier(), 1.0) : 1.0;
+                sumDiffDmg += d.chosen() ? sanitizePositive(d.damageMultiplier(), 1.0) : 1.0;
+                if (firstLabel == null) {
+                    firstLabel = d.label();
+                } else if (!firstLabel.equals(d.label())) {
+                    sameLabel = false;
+                }
             }
             int n = partyPowers.size();
-            return new PlayerBasePower((int) Math.round((double) sumLvl / n), sumHp / n, sumOff / n);
+            DifficultyScale avgDiff = anyChosen
+                    ? new DifficultyScale(true, sameLabel ? firstLabel : "Party Avg", sumDiffHp / n, sumDiffDmg / n)
+                    : DifficultyScale.UNSELECTED;
+            return new PlayerBasePower((int) Math.round((double) sumLvl / n), sumHp / n, sumOff / n, avgDiff);
         }
         // Default: STRONGEST
         PlayerBasePower best = partyPowers.get(0);
         double bestScore = best.baseOffense() * 100.0 + best.baseMaxHp() + best.dmzLevel();
+        DifficultyScale hardestDiff = best.safeDifficulty();
+        double hardestDiffScore = hardestDiff.chosen()
+                ? sanitizePositive(hardestDiff.hpMultiplier(), 1.0) * sanitizePositive(hardestDiff.damageMultiplier(), 1.0)
+                : -1.0;
         for (int i = 1; i < partyPowers.size(); i++) {
             PlayerBasePower cand = partyPowers.get(i);
             double score = cand.baseOffense() * 100.0 + cand.baseMaxHp() + cand.dmzLevel();
@@ -476,8 +522,16 @@ public final class DmzScalingHelpers {
                 bestScore = score;
                 best = cand;
             }
+            DifficultyScale cd = cand.safeDifficulty();
+            if (cd.chosen()) {
+                double dScore = sanitizePositive(cd.hpMultiplier(), 1.0) * sanitizePositive(cd.damageMultiplier(), 1.0);
+                if (!hardestDiff.chosen() || dScore > hardestDiffScore) {
+                    hardestDiff = cd;
+                    hardestDiffScore = dScore;
+                }
+            }
         }
-        return best;
+        return new PlayerBasePower(best.dmzLevel(), best.baseMaxHp(), best.baseOffense(), hardestDiff);
     }
 
     public static ComputedScaling applyPartyHpBonus(
@@ -566,6 +620,77 @@ public final class DmzScalingHelpers {
         return Math.max(4.0, best);
     }
 
+    /**
+     * Combines DragonMine Z / DMZ: OVERHAUL story difficulty (Easy, Normal, Hard, Nightmare, You Must DIE)
+     * with DMZ Ultra's optional Beyond Hard tier (Very Hard, Extreme, Legendary, Ultra Instinct),
+     * matching DMZ Ultra's exact Difficulty.over() stacking rule (never double-multiplying above Hard).
+     * While the player has not chosen a difficulty yet (clicked LATER), returns UNSELECTED (1.0x / 1.0x).
+     */
+    public static DifficultyScale combineStoryAndUltraDifficulty(
+            boolean difficultyChosen,
+            String storyName,
+            double storyHpMult,
+            double storyDmgMult,
+            boolean storyAtLeastHard,
+            double hardHpMult,
+            double hardDmgMult,
+            boolean ultraTierAbove,
+            String ultraTierId,
+            double ultraTierHpMult,
+            double ultraTierDmgMult
+    ) {
+        if (!difficultyChosen) {
+            return DifficultyScale.UNSELECTED;
+        }
+        double sHp = sanitizePositive(storyHpMult, 1.0);
+        double sDmg = sanitizePositive(storyDmgMult, 1.0);
+        String storyLabel = formatDifficultyName(storyName);
+
+        if (storyAtLeastHard && ultraTierAbove) {
+            double uHp = sanitizePositive(hardHpMult, 2.0) * sanitizePositive(ultraTierHpMult, 1.0);
+            double uDmg = sanitizePositive(hardDmgMult, 1.5) * sanitizePositive(ultraTierDmgMult, 1.0);
+            double finalHp = Math.max(sHp, uHp);
+            double finalDmg = Math.max(sDmg, uDmg);
+            if (finalHp > sHp + 1.0e-6 || finalDmg > sDmg + 1.0e-6) {
+                String ultraLabel = formatDifficultyName(ultraTierId);
+                String combinedLabel = "HARD".equalsIgnoreCase(storyName)
+                        ? ultraLabel + " (DMZ Ultra)"
+                        : storyLabel + " + " + ultraLabel;
+                return new DifficultyScale(true, combinedLabel, finalHp, finalDmg);
+            }
+        }
+        return new DifficultyScale(true, storyLabel, sHp, sDmg);
+    }
+
+    public static String formatDifficultyName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "Normal";
+        }
+        String norm = raw.trim().toUpperCase(Locale.ROOT);
+        if ("YOU_MUST_DIE".equals(norm)) {
+            return "You Must DIE";
+        }
+        String[] parts = norm.split("_");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(Character.toUpperCase(p.charAt(0)));
+            if (p.length() > 1) {
+                sb.append(p.substring(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "Normal";
+    }
+
+    private static double sanitizePositive(double value, double fallback) {
+        return (Double.isFinite(value) && value > 0.0) ? value : fallback;
+    }
+
     public static ComputedScaling computeVanillaMobScaling(PlayerBasePower power) {
         int lvl = Math.max(1, power.dmzLevel());
         double baseHp = DmzScalingConfig.getMobBaseHpMult();
@@ -575,6 +700,16 @@ public final class DmzScalingHelpers {
         double baseDmg = DmzScalingConfig.getMobBaseDmgMult();
         double maxDmg = Math.max(baseDmg, DmzScalingConfig.getMobMaxDmgMult());
         double dmgMult = clamp(baseDmg + (lvl - 1) * DmzScalingConfig.getMobDmgPerLevel(), baseDmg, maxDmg);
+
+        DifficultyScale diff = power.safeDifficulty();
+        if (DmzScalingConfig.isEnableDifficultyScaling()
+                && DmzScalingConfig.isDifficultyAffectsNormalMobs()
+                && diff.chosen()) {
+            double dHp = sanitizePositive(diff.hpMultiplier(), 1.0);
+            double dDmg = sanitizePositive(diff.damageMultiplier(), 1.0);
+            hpMult = clamp(hpMult * dHp, 1.0, Math.max(1.0, maxHp * Math.max(1.0, dHp)));
+            dmgMult = clamp(dmgMult * dDmg, 1.0, Math.max(1.0, maxDmg * Math.max(1.0, dDmg)));
+        }
 
         double armorProgress = clamp((lvl - 1) / 250.0, 0.0, 1.0);
         double bonusArmor = DmzScalingConfig.getMobMaxBonusArmor() * armorProgress;
@@ -592,9 +727,10 @@ public final class DmzScalingHelpers {
             boolean uncappedOverhaul
     ) {
         double safeVanillaHp = Math.max(1.0, vanillaBaseHp);
+        double safeCeilHpMult = Math.max(1.0, SAFE_MAX_ENTITY_HP / safeVanillaHp);
         double minHpMult = DmzScalingConfig.getMinibossMinHpMult();
         double maxHpMult = uncappedOverhaul
-                ? Math.max(minHpMult, SAFE_MAX_ENTITY_HP / safeVanillaHp)
+                ? Math.max(minHpMult, safeCeilHpMult)
                 : Math.max(minHpMult, DmzScalingConfig.getMinibossMaxHpMult());
         double desiredHp = Math.max(
                 safeVanillaHp * minHpMult,
@@ -608,6 +744,20 @@ public final class DmzScalingHelpers {
                 : Math.max(minDmg, DmzScalingConfig.getMinibossMaxDmgMult());
         double hpRatio = Math.max(1.0, power.baseMaxHp() / 20.0);
         double dmgMult = clamp(minDmg + (Math.sqrt(hpRatio) - 1.0) * 1.15, minDmg, maxDmg);
+
+        DifficultyScale diff = power.safeDifficulty();
+        if (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) {
+            double dHp = sanitizePositive(diff.hpMultiplier(), 1.0);
+            double dDmg = sanitizePositive(diff.damageMultiplier(), 1.0);
+            double effMaxHp = uncappedOverhaul
+                    ? safeCeilHpMult
+                    : Math.min(safeCeilHpMult, maxHpMult * Math.max(1.0, dHp));
+            double effMaxDmg = uncappedOverhaul
+                    ? SAFE_MAX_DMG_MULTIPLIER
+                    : Math.min(SAFE_MAX_DMG_MULTIPLIER, maxDmg * Math.max(1.0, dDmg));
+            hpMult = clamp(hpMult * dHp, 1.0, Math.max(1.0, effMaxHp));
+            dmgMult = clamp(dmgMult * dDmg, 1.0, Math.max(1.0, effMaxDmg));
+        }
 
         return new ComputedScaling(
                 ScalingTier.VANILLA_MINIBOSS,
@@ -628,9 +778,10 @@ public final class DmzScalingHelpers {
             boolean uncappedOverhaul
     ) {
         double safeVanillaHp = Math.max(1.0, vanillaBaseHp);
+        double safeCeilHpMult = Math.max(1.0, SAFE_MAX_ENTITY_HP / safeVanillaHp);
         double minHpMult = DmzScalingConfig.getBossMinHpMult();
         double maxHpMult = uncappedOverhaul
-                ? Math.max(minHpMult, SAFE_MAX_ENTITY_HP / safeVanillaHp)
+                ? Math.max(minHpMult, safeCeilHpMult)
                 : Math.max(minHpMult, DmzScalingConfig.getBossMaxHpMult());
         double desiredHp = Math.max(
                 safeVanillaHp * minHpMult,
@@ -644,6 +795,20 @@ public final class DmzScalingHelpers {
                 : Math.max(minDmg, DmzScalingConfig.getBossMaxDmgMult());
         double hpRatio = Math.max(1.0, power.baseMaxHp() / 20.0);
         double dmgMult = clamp(minDmg + (Math.pow(hpRatio, 0.62) - 1.0) * 1.35, minDmg, maxDmg);
+
+        DifficultyScale diff = power.safeDifficulty();
+        if (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) {
+            double dHp = sanitizePositive(diff.hpMultiplier(), 1.0);
+            double dDmg = sanitizePositive(diff.damageMultiplier(), 1.0);
+            double effMaxHp = uncappedOverhaul
+                    ? safeCeilHpMult
+                    : Math.min(safeCeilHpMult, maxHpMult * Math.max(1.0, dHp));
+            double effMaxDmg = uncappedOverhaul
+                    ? SAFE_MAX_DMG_MULTIPLIER
+                    : Math.min(SAFE_MAX_DMG_MULTIPLIER, maxDmg * Math.max(1.0, dDmg));
+            hpMult = clamp(hpMult * dHp, 1.0, Math.max(1.0, effMaxHp));
+            dmgMult = clamp(dmgMult * dDmg, 1.0, Math.max(1.0, effMaxDmg));
+        }
 
         return new ComputedScaling(
                 ScalingTier.VANILLA_BOSS,
