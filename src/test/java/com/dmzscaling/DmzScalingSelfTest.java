@@ -177,6 +177,74 @@ public final class DmzScalingSelfTest {
         assertTrue("Cataclysm Ignis excluded by default because Cataclysm has own damageCap/dpsCap",
                 DmzScalingHelpers.classifyEntityId("cataclysm:ignis", false) == DmzScalingHelpers.ScalingTier.NONE);
 
+        // 5b. Born in Chaos (born_in_chaos_v1) full compatibility: Bosses, Mini-Bosses, Capped Normal Mobs, Blacklist & Friendly Safety
+        for (String bicBoss : List.of(
+                "born_in_chaos_v1:lord_pumpkinhead",
+                "born_in_chaos_v1:lord_pumpkinhead_withouta_horse",
+                "born_in_chaos_v1:lord_pumpkinhead_head",
+                "born_in_chaos_v1:krampus"
+        )) {
+            assertTrue("Born in Chaos Boss: " + bicBoss,
+                    DmzScalingHelpers.classifyEntityId(bicBoss, true) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
+        }
+        for (String bicMini : List.of(
+                "born_in_chaos_v1:lord_the_headless",
+                "born_in_chaos_v1:lords_felsteed",
+                "born_in_chaos_v1:sir_pumpkinhead",
+                "born_in_chaos_v1:sir_pumpkinhead_without_horse",
+                "born_in_chaos_v1:pumpkinhead",
+                "born_in_chaos_v1:sir_the_headless",
+                "born_in_chaos_v1:felsteed",
+                "born_in_chaos_v1:missioner",
+                "born_in_chaos_v1:missionary_raider",
+                "born_in_chaos_v1:lifestealer",
+                "born_in_chaos_v1:lifestealer_true_form",
+                "born_in_chaos_v1:dire_hound_leader",
+                "born_in_chaos_v1:mother_spider",
+                "born_in_chaos_v1:glutton_fish",
+                "born_in_chaos_v1:nightmare_stalker",
+                "born_in_chaos_v1:supreme_bonescaller",
+                "born_in_chaos_v1:supreme_bonescaller_not_despawn",
+                "born_in_chaos_v1:supreme_bonescaller_stage_2"
+        )) {
+            assertTrue("Born in Chaos Mini-Boss: " + bicMini,
+                    DmzScalingHelpers.classifyEntityId(bicMini, true) == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS);
+        }
+        for (String bicMob : List.of(
+                "born_in_chaos_v1:fallen_chaos_knight",
+                "born_in_chaos_v1:skeleton_thrasher",
+                "born_in_chaos_v1:pumpkin_bruiser",
+                "born_in_chaos_v1:zombie_bruiser",
+                "born_in_chaos_v1:seared_spirit",
+                "born_in_chaos_v1:phantom_creeper",
+                "born_in_chaos_v1:dark_vortex"
+        )) {
+            assertTrue("Born in Chaos normal Enemy mob scales as VANILLA_MOB: " + bicMob,
+                    DmzScalingHelpers.classifyEntityId(bicMob, true) == DmzScalingHelpers.ScalingTier.VANILLA_MOB);
+        }
+        for (String bicFriendly : List.of(
+                "born_in_chaos_v1:infernal_spirit",
+                "born_in_chaos_v1:pumpkin_spirit",
+                "born_in_chaos_v1:riding_felsteed",
+                "born_in_chaos_v1:riding_lords_felsteed",
+                "born_in_chaos_v1:thornshell_crab",
+                "born_in_chaos_v1:controlled_baby_skeleton",
+                "born_in_chaos_v1:mr_pumpkin_controlled"
+        )) {
+            assertTrue("Born in Chaos friendly/non-Enemy mob is NOT scaled: " + bicFriendly,
+                    DmzScalingHelpers.classifyEntityId(bicFriendly, false) == DmzScalingHelpers.ScalingTier.NONE);
+        }
+        for (String bicBlacklisted : List.of(
+                "born_in_chaos_v1:phantom_bomb_entity",
+                "born_in_chaos_v1:pumpkin_bomb",
+                "born_in_chaos_v1:maggot"
+        )) {
+            assertTrue("Born in Chaos bomb/maggot blacklisted: " + bicBlacklisted,
+                    DmzScalingConfig.isBlacklistedEntity(bicBlacklisted));
+            assertTrue("Born in Chaos bomb/maggot classifies as NONE even if Enemy: " + bicBlacklisted,
+                    DmzScalingHelpers.classifyEntityId(bicBlacklisted, true) == DmzScalingHelpers.ScalingTier.NONE);
+        }
+
         // 6. Party Scaling (STRONGEST, AVERAGE, NEAREST + Bonus HP per Extra Player)
         List<DmzScalingHelpers.PlayerBasePower> party = List.of(
                 new DmzScalingHelpers.PlayerBasePower(20, 100.0, 25.0),
@@ -266,6 +334,14 @@ public final class DmzScalingSelfTest {
                 dragonSafetyCap.hpMultiplier() * 200.0, DmzScalingHelpers.SAFE_MAX_ENTITY_HP, 1.0);
         assertTrue("Overhaul DMG multiplier remains finite under extreme stats",
                 Double.isFinite(dragonSafetyCap.damageMultiplier()) && dragonSafetyCap.damageMultiplier() <= DmzScalingHelpers.SAFE_MAX_DMG_MULTIPLIER);
+
+        // Normal hostile mobs (Vanilla & Born in Chaos) ALWAYS obey maxHpMultiplier / maxDamageMultiplier caps even at extreme Overhaul stats
+        DmzScalingHelpers.ComputedScaling mobOverhaulExtreme = DmzScalingHelpers.computeVanillaMobScaling(
+                new DmzScalingHelpers.PlayerBasePower(50000, 100000.0, 20000.0, DmzScalingHelpers.DifficultyScale.NORMAL));
+        assertNear("Normal mob HP stays strictly capped at 6.0x even at Overhaul Lv.50000",
+                mobOverhaulExtreme.hpMultiplier(), 6.0, 0.001);
+        assertNear("Normal mob DMG stays strictly capped at 3.5x even at Overhaul Lv.50000",
+                mobOverhaulExtreme.damageMultiplier(), 3.5, 0.001);
 
         // 8. Two-Stage Damage Scaling (Pre-DEF @ HIGHEST + Post-DEF Soft Cap @ HIGH) & Expanded Modded DoT Cap
         float rawHit = 15.0f;

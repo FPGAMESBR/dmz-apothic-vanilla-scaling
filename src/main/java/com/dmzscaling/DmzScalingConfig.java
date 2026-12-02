@@ -95,8 +95,16 @@ public final class DmzScalingConfig {
     // Default Lists
     public static final List<String> DEFAULT_ALLOWED_BOSS_NAMESPACES = List.of("dragonminez", "dmzultra", "dmzrevamp");
     public static final List<String> DEFAULT_PRESERVED_BOSS_DIMS = List.of("twilightforest:twilight_forest");
-    public static final List<String> DEFAULT_ENTITY_BLACKLIST = List.of("minecraft:silverfish", "minecraft:endermite");
-    public static final List<String> DEFAULT_EXTRA_MOB_NAMESPACES = List.of();
+    public static final List<String> DEFAULT_ENTITY_BLACKLIST = List.of(
+            "minecraft:silverfish",
+            "minecraft:endermite",
+            "born_in_chaos_v1:phantom_bomb_entity",
+            "born_in_chaos_v1:pumpkin_bomb",
+            "born_in_chaos_v1:maggot"
+    );
+    public static final List<String> DEFAULT_EXTRA_MOB_NAMESPACES = List.of(
+            "born_in_chaos_v1"
+    );
     public static final List<String> DEFAULT_VANILLA_MINIBOSS_IDS = List.of(
             "minecraft:warden",
             "minecraft:elder_guardian",
@@ -117,7 +125,25 @@ public final class DmzScalingConfig {
             "iceandfire:sea_serpent",
             "iceandfire:cyclops",
             "iceandfire:gorgon",
-            "iceandfire:dread_lich"
+            "iceandfire:dread_lich",
+            "born_in_chaos_v1:lord_the_headless",
+            "born_in_chaos_v1:lords_felsteed",
+            "born_in_chaos_v1:sir_pumpkinhead",
+            "born_in_chaos_v1:sir_pumpkinhead_without_horse",
+            "born_in_chaos_v1:pumpkinhead",
+            "born_in_chaos_v1:sir_the_headless",
+            "born_in_chaos_v1:felsteed",
+            "born_in_chaos_v1:missioner",
+            "born_in_chaos_v1:missionary_raider",
+            "born_in_chaos_v1:lifestealer",
+            "born_in_chaos_v1:lifestealer_true_form",
+            "born_in_chaos_v1:dire_hound_leader",
+            "born_in_chaos_v1:mother_spider",
+            "born_in_chaos_v1:glutton_fish",
+            "born_in_chaos_v1:nightmare_stalker",
+            "born_in_chaos_v1:supreme_bonescaller",
+            "born_in_chaos_v1:supreme_bonescaller_not_despawn",
+            "born_in_chaos_v1:supreme_bonescaller_stage_2"
     );
     public static final List<String> DEFAULT_VANILLA_BOSS_IDS = List.of(
             "minecraft:ender_dragon",
@@ -138,7 +164,11 @@ public final class DmzScalingConfig {
             "alexscaves:luxtructosaurus",
             "alexscaves:gum_worm",
             "irons_spellbooks:dead_king",
-            "irons_spellbooks:fire_boss"
+            "irons_spellbooks:fire_boss",
+            "born_in_chaos_v1:lord_pumpkinhead",
+            "born_in_chaos_v1:lord_pumpkinhead_withouta_horse",
+            "born_in_chaos_v1:lord_pumpkinhead_head",
+            "born_in_chaos_v1:krampus"
     );
     public static final List<String> DEFAULT_CATACLYSM_BOSS_IDS = List.of(
             "cataclysm:ignis",
@@ -251,17 +281,17 @@ public final class DmzScalingConfig {
                 .defineInRange("playerScanRange", 96.0, 16.0, 512.0);
 
         ENTITY_BLACKLIST = b
-                .comment("Entity IDs that must NEVER be scaled by any tier (includes minecraft:silverfish and minecraft:endermite by default).")
+                .comment("Entity IDs that must NEVER be scaled by any tier (includes silverfish, endermite, and Born in Chaos bombs/maggots by default).")
                 .defineList("entityBlacklist", DEFAULT_ENTITY_BLACKLIST, o -> o instanceof String && ((String) o).contains(":"));
 
         EXTRA_MOB_NAMESPACES = b
-                .comment("Optional extra mod namespaces whose normal hostile Enemy mobs should also receive light capped VanillaMobScaling (e.g. \"alexscaves\", \"irons_spellbooks\", \"twilightforest\", \"iceandfire\").")
+                .comment("Optional extra mod namespaces whose normal hostile Enemy mobs also receive light, strictly capped VanillaMobScaling (always capped at maxHpMultiplier/maxDamageMultiplier even with DMZ: OVERHAUL). Includes \"born_in_chaos_v1\" by default; you can also add e.g. \"alexscaves\", \"irons_spellbooks\", \"twilightforest\", \"iceandfire\".")
                 .defineList("extraMobNamespaces", DEFAULT_EXTRA_MOB_NAMESPACES, o -> o instanceof String && !((String) o).isBlank());
 
         b.pop();
 
         b.comment(
-                "Dynamic Dragon Mine Z BASE-power scaling for vanilla & optional modded mini-bosses (Warden, Elder Guardian, Ravager, Evoker, Piglin Brute, Iron's Spellbooks Dead King/Citadel Keeper, Alex's Caves Hullbreaker/Forsaken/Tremorzilla).",
+                "Dynamic Dragon Mine Z BASE-power scaling for vanilla & optional modded mini-bosses (Warden, Elder Guardian, Ravager, Evoker, Piglin Brute, Iron's Spellbooks, Alex's Caves, Ice & Fire, and Born in Chaos mini-bosses).",
                 "Uses the player's untransformed BASE offense & max health so transforming still gives a clear advantage."
         ).push("VanillaMinibossScaling");
 
@@ -274,7 +304,7 @@ public final class DmzScalingConfig {
                 .defineList("entityIds", DEFAULT_VANILLA_MINIBOSS_IDS, o -> o instanceof String && ((String) o).contains(":"));
 
         ENABLE_MODDED_MINIBOSS_PRESETS = b
-                .comment("When true, also includes moddedMinibossIds (Iron's Spellbooks, Alex's Caves, and Ice & Fire mini-bosses) with zero required mod dependencies.")
+                .comment("When true, also includes moddedMinibossIds (Iron's Spellbooks, Alex's Caves, Ice & Fire, and Born in Chaos mini-bosses) with zero required mod dependencies.")
                 .define("enableModdedMinibossPresets", true);
 
         MODDED_MINIBOSS_IDS = b
@@ -333,7 +363,7 @@ public final class DmzScalingConfig {
                 .defineList("entityIds", DEFAULT_VANILLA_BOSS_IDS, o -> o instanceof String && ((String) o).contains(":"));
 
         ENABLE_MODDED_BOSS_PRESETS = b
-                .comment("When true, also includes moddedBossIds (Twilight Forest, Ice & Fire dragons, Alex's Caves Luxtructosaurus/Gum Worm, Iron's Spellbooks Dead King/Fire Boss) with zero required mod dependencies.")
+                .comment("When true, also includes moddedBossIds (Twilight Forest, Ice & Fire dragons, Alex's Caves Luxtructosaurus/Gum Worm, Iron's Spellbooks Dead King/Fire Boss, Born in Chaos Lord Pumpkinhead/Krampus) with zero required mod dependencies.")
                 .define("enableModdedBossPresets", true);
 
         MODDED_BOSS_IDS = b
@@ -469,6 +499,7 @@ public final class DmzScalingConfig {
         UNCAPPED_BOSS_SCALING_WITH_OVERHAUL = b
                 .comment(
                         "When true and DragonMine Z: OVERHAUL (dmzrevamp) is loaded, removes the maxHpMultiplier and maxDamageMultiplier ceilings for Bosses & Mini-Bosses so scaling keeps up with Overhaul's unlimited attributes and Prestige.",
+                        "Normal hostile mobs (VanillaMobScaling) ALWAYS keep their configured maxHpMultiplier/maxDamageMultiplier caps even when Overhaul is active.",
                         "Protected by a 1,000,000,000 HP internal float-overflow safety ceiling and the Stage 2 Post-DEF anti-oneshot soft caps (maxHitPercentOfPlayerHp / maxDotHitPercentOfPlayerHp)."
                 )
                 .define("uncappedBossScalingWithOverhaul", true);

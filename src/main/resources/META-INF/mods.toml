@@ -4,10 +4,10 @@ license="MIT"
 
 [[mods]]
 modId="dmzscaling"
-version="1.2.0"
+version="1.2.1"
 displayName="DMZ Apothic & Vanilla Scaling"
 authors="FPGAMESBR"
-description='''Configurable Apotheosis Dragon Mine Z boss/miniboss filter (26 bundled DMZ invaders across 6 dimensions + standalone mode) and 2-stage DMZ Defense-aware BASE-power scaling for vanilla & modded bosses/mini-bosses with automatic DragonMine Z: OVERHAUL (dmzrevamp) compatibility (uncapped boss HP/DMG + SPD fix), Story Difficulty scaling (DMZ Easy/Normal/Hard, DMZ Ultra Beyond Hard, Overhaul Nightmare/You Must DIE; normal 1.0x until chosen), 100% Power Release normalization, tamed/owned pet protection, modded DoT/breath soft caps, party co-op scaling, and /dmzscaling commands.'''
+description='''Dynamic DragonMine Z scaling for vanilla & modded mobs, mini-bosses, and bosses based on player BASE power and Story Difficulty (DMZ Easy/Normal/Hard, DMZ Ultra Beyond Hard, Overhaul Nightmare/You Must DIE; normal 1.0x until chosen), with 100% Power Release normalization, tamed/owned pet protection, modded DoT/breath soft caps, Born in Chaos / Twilight Forest / Ice & Fire / Alex's Caves / Iron's Spellbooks presets, party co-op scaling, /dmzscaling commands, and optional Apotheosis & DMZ: OVERHAUL integration.'''
 
 [[dependencies.dmzscaling]]
     modId="forge"
