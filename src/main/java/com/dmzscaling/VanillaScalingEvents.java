@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Handles 2-stage DMZ Defense-aware scaling, lazy combat rescaling, party co-op HP scaling,
@@ -70,7 +71,20 @@ public final class VanillaScalingEvents {
     // Fast O(1) active boss/miniboss tracker so onLivingTick has zero overhead on normal mobs
     private static final Set<UUID> TRACKED_BOSSES = ConcurrentHashMap.newKeySet();
 
+    private static final AtomicBoolean WARNED_PLAYER_DIAG_ERROR = new AtomicBoolean(false);
+    private static final AtomicBoolean WARNED_DIFFICULTY_READ_ERROR = new AtomicBoolean(false);
+    private static final AtomicBoolean WARNED_ULTRA_INIT_ERROR = new AtomicBoolean(false);
+    private static final AtomicBoolean WARNED_ULTRA_READ_ERROR = new AtomicBoolean(false);
+    private static final AtomicBoolean WARNED_PRESTIGE_INIT_ERROR = new AtomicBoolean(false);
+    private static final AtomicBoolean WARNED_PRESTIGE_READ_ERROR = new AtomicBoolean(false);
+
     private VanillaScalingEvents() {
+    }
+
+    private static void warnOnce(AtomicBoolean flag, String context, Throwable error) {
+        if (flag.compareAndSet(false, true)) {
+            DmzScalingMod.LOGGER.warn("[DMZ Scaling] {}: {}", context, error.toString());
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOW)
@@ -659,17 +673,56 @@ public final class VanillaScalingEvents {
     }
 
     public static DmzScalingHelpers.PlayerPowerDiagnostics readLoadedPlayerDiagnostics(ServerPlayer player) {
+        if (player == null) {
+            return null;
+        }
         try {
             StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
-            if (data == null || !data.isDataLoaded()) {
-                return null;
-            }
-            int dmzLevel = Math.max(1, data.getLevel());
-            double baseMaxHp = Math.max(20.0, data.getMaxHealth());
-            int powerRelease = (data.getResources() != null) ? data.getResources().getPowerRelease() : 100;
             boolean overhaulDetected = DmzScalingHelpers.isDmzRevampLoaded();
             boolean ignoreStrikeAsSpeed = DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(overhaulDetected);
             boolean uncappedMode = DmzScalingHelpers.isEffectiveOverhaulUncappedMode(overhaulDetected);
+
+            DmzScalingHelpers.PlayerDataState dataState;
+            if (data == null) {
+                dataState = DmzScalingHelpers.PlayerDataState.NOT_CREATED;
+            } else {
+                boolean hasCreatedChar = (data.getStatus() != null) && data.getStatus().isHasCreatedCharacter();
+                boolean diffChosen = (data.getPlayerQuestData() != null) && data.getPlayerQuestData().isDifficultyChosen();
+                dataState = DmzScalingHelpers.classifyPlayerDataState(
+                        data.isDataLoaded(),
+                        hasCreatedChar,
+                        diffChosen,
+                        data.getLevel(),
+                        data.getMaxHealth()
+                );
+            }
+
+            // Always read both Story & DMZ Ultra difficulty layers (even before DMZ character creation)
+            DmzScalingHelpers.DifficultyBreakdown diffBreakdown = readPlayerDifficultyBreakdown(player, data);
+            DmzScalingHelpers.DifficultyScale difficulty = diffBreakdown.safeEffective();
+
+            if (data == null || !dataState.isReadyForScaling()) {
+                if (!difficulty.chosen()) {
+                    return null;
+                }
+                DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, difficulty);
+                return new DmzScalingHelpers.PlayerPowerDiagnostics(
+                        power,
+                        100,
+                        4.0,
+                        0.0,
+                        0.0,
+                        overhaulDetected,
+                        ignoreStrikeAsSpeed,
+                        uncappedMode,
+                        dataState,
+                        diffBreakdown
+                );
+            }
+
+            int dmzLevel = Math.max(1, data.getLevel());
+            double baseMaxHp = Math.max(20.0, data.getMaxHealth());
+            int powerRelease = (data.getResources() != null) ? data.getResources().getPowerRelease() : 100;
 
             double rawMelee = data.getMeleeDamageNoMultipliers();
             double rawStrike = ignoreStrikeAsSpeed ? 0.0 : data.getStrikeDamageNoForms();
@@ -685,7 +738,6 @@ public final class VanillaScalingEvents {
                     powerRelease,
                     ignoreStrikeAsSpeed
             );
-            DmzScalingHelpers.DifficultyScale difficulty = readPlayerDifficulty(player, data);
             DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(
                     dmzLevel,
                     baseMaxHp,
@@ -700,48 +752,55 @@ public final class VanillaScalingEvents {
                     normKi,
                     overhaulDetected,
                     ignoreStrikeAsSpeed,
-                    uncappedMode
+                    uncappedMode,
+                    dataState,
+                    diffBreakdown
             );
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            warnOnce(WARNED_PLAYER_DIAG_ERROR, "Failed to read player DMZ diagnostics", t);
             return null;
         }
     }
 
     public static DmzScalingHelpers.DifficultyScale readPlayerDifficulty(ServerPlayer player, StatsData data) {
+        return readPlayerDifficultyBreakdown(player, data).safeEffective();
+    }
+
+    public static DmzScalingHelpers.DifficultyBreakdown readPlayerDifficultyBreakdown(ServerPlayer player, StatsData data) {
         try {
             PlayerQuestData questData = (data != null) ? data.getPlayerQuestData() : null;
-            if (questData == null || !questData.isDifficultyChosen()) {
-                return DmzScalingHelpers.DifficultyScale.UNSELECTED;
-            }
-            Difficulty storyDiff = questData.getDifficulty();
-            if (storyDiff == null) {
-                storyDiff = Difficulty.NORMAL;
-            }
-            double storyHp = storyDiff.hpMultiplier();
-            double storyDmg = storyDiff.damageMultiplier();
-            boolean storyAtLeastHard = storyDiff.ordinal() >= Difficulty.HARD.ordinal();
+            boolean storyChosen = (questData != null) && questData.isDifficultyChosen();
+            Difficulty storyDiff = (storyChosen && questData.getDifficulty() != null)
+                    ? questData.getDifficulty()
+                    : Difficulty.NORMAL;
+            double storyHp = storyChosen ? storyDiff.hpMultiplier() : 1.0;
+            double storyDmg = storyChosen ? storyDiff.damageMultiplier() : 1.0;
             double hardHp = Difficulty.HARD.hpMultiplier();
             double hardDmg = Difficulty.HARD.damageMultiplier();
 
-            UltraDifficultyBridge.UltraTierReading ultra = storyAtLeastHard
-                    ? UltraDifficultyBridge.readCurrentTier(player)
-                    : UltraDifficultyBridge.UltraTierReading.NONE;
+            // Always read DMZ Ultra independently of Story difficulty state
+            UltraDifficultyBridge.UltraTierReading ultra = UltraDifficultyBridge.readCurrentTier(player);
+            double prestigeMult = (DmzScalingConfig.isIncludeOverhaulPrestigeDifficulty() && data != null)
+                    ? OverhaulPrestigeBridge.readMultiplier(data)
+                    : 1.0;
 
-            return DmzScalingHelpers.combineStoryAndUltraDifficulty(
-                    true,
+            return DmzScalingHelpers.evaluateDualDifficulty(
+                    storyChosen,
                     storyDiff.name(),
                     storyHp,
                     storyDmg,
-                    storyAtLeastHard,
                     hardHp,
                     hardDmg,
                     ultra.above(),
                     ultra.id(),
                     ultra.health(),
-                    ultra.damage()
+                    ultra.damage(),
+                    DmzScalingConfig.getDualDifficultyMode(),
+                    prestigeMult
             );
-        } catch (Throwable ignored) {
-            return DmzScalingHelpers.DifficultyScale.UNSELECTED;
+        } catch (Throwable t) {
+            warnOnce(WARNED_DIFFICULTY_READ_ERROR, "Failed to read player difficulty", t);
+            return DmzScalingHelpers.DifficultyBreakdown.UNSELECTED;
         }
     }
 
@@ -783,8 +842,9 @@ public final class VanillaScalingEvents {
                         damageField = tierClass.getField("damage");
                         available = true;
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
                     available = false;
+                    warnOnce(WARNED_ULTRA_INIT_ERROR, "Failed to initialize DMZ Ultra difficulty bridge", t);
                 }
                 initialized = true;
             }
@@ -811,8 +871,62 @@ public final class VanillaScalingEvents {
                 double hp = healthField.getDouble(tier);
                 double dmg = damageField.getDouble(tier);
                 return new UltraTierReading(true, id, hp, dmg);
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                warnOnce(WARNED_ULTRA_READ_ERROR, "Failed to read DMZ Ultra difficulty tier", t);
                 return UltraTierReading.NONE;
+            }
+        }
+    }
+
+    /**
+     * Zero-dependency cached reflection bridge for DMZ: OVERHAUL's optional Prestige difficulty multiplier
+     * (com.dmzrevamp.revamp.prestige.PrestigeSystem.storyDifficultyMultiplier(StatsData)).
+     */
+    private static final class OverhaulPrestigeBridge {
+        private static volatile boolean initialized = false;
+        private static volatile boolean available = false;
+        private static Method storyDiffMultMethod;
+
+        private static void ensureInit() {
+            if (initialized) {
+                return;
+            }
+            synchronized (OverhaulPrestigeBridge.class) {
+                if (initialized) {
+                    return;
+                }
+                try {
+                    if (DmzScalingHelpers.isDmzRevampLoaded()) {
+                        Class<?> prestigeClass = Class.forName("com.dmzrevamp.revamp.prestige.PrestigeSystem");
+                        storyDiffMultMethod = prestigeClass.getMethod("storyDifficultyMultiplier", StatsData.class);
+                        available = true;
+                    }
+                } catch (Throwable t) {
+                    available = false;
+                    warnOnce(WARNED_PRESTIGE_INIT_ERROR, "Failed to initialize DMZ Overhaul Prestige difficulty bridge", t);
+                }
+                initialized = true;
+            }
+        }
+
+        static double readMultiplier(StatsData data) {
+            if (data == null) {
+                return 1.0;
+            }
+            ensureInit();
+            if (!available) {
+                return 1.0;
+            }
+            try {
+                Object res = storyDiffMultMethod.invoke(null, data);
+                if (res instanceof Number num) {
+                    double val = num.doubleValue();
+                    return (Double.isFinite(val) && val > 1.0) ? val : 1.0;
+                }
+                return 1.0;
+            } catch (Throwable t) {
+                warnOnce(WARNED_PRESTIGE_READ_ERROR, "Failed to read DMZ Overhaul Prestige difficulty multiplier", t);
+                return 1.0;
             }
         }
     }

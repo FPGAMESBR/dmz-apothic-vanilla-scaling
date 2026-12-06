@@ -43,6 +43,26 @@ public final class DmzScalingHelpers {
         VANILLA_BOSS
     }
 
+    public enum PlayerDataState {
+        LOADED("Loaded"),
+        NEW_WORLD_CHARACTER("New World Character"),
+        NOT_CREATED("Not Created");
+
+        private final String displayName;
+
+        PlayerDataState(String displayName) {
+            this.displayName = displayName;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+
+        public boolean isReadyForScaling() {
+            return this != NOT_CREATED;
+        }
+    }
+
     public record DifficultyScale(
             boolean chosen,
             String label,
@@ -51,6 +71,32 @@ public final class DmzScalingHelpers {
     ) {
         public static final DifficultyScale UNSELECTED = new DifficultyScale(false, "Not Selected (Normal)", 1.0, 1.0);
         public static final DifficultyScale NORMAL = new DifficultyScale(true, "Normal", 1.0, 1.0);
+    }
+
+    public record DifficultyBreakdown(
+            boolean storyChosen,
+            String storyLabel,
+            double storyHpMultiplier,
+            double storyDamageMultiplier,
+            boolean ultraChosen,
+            String ultraLabel,
+            double ultraRawHpMultiplier,
+            double ultraRawDamageMultiplier,
+            double ultraEffectiveHpMultiplier,
+            double ultraEffectiveDamageMultiplier,
+            double prestigeMultiplier,
+            String dualMode,
+            DifficultyScale effective
+    ) {
+        public static final DifficultyBreakdown UNSELECTED = new DifficultyBreakdown(
+                false, "Not Selected", 1.0, 1.0,
+                false, "Standard", 1.0, 1.0, 1.0, 1.0,
+                1.0, "HIGHEST", DifficultyScale.UNSELECTED
+        );
+
+        public DifficultyScale safeEffective() {
+            return (effective != null) ? effective : DifficultyScale.UNSELECTED;
+        }
     }
 
     public record PlayerBasePower(
@@ -78,8 +124,42 @@ public final class DmzScalingHelpers {
             double normalizedKi,
             boolean overhaulDetected,
             boolean ignoreStrikeAsSpeed,
-            boolean uncappedOverhaulMode
+            boolean uncappedOverhaulMode,
+            PlayerDataState dataState,
+            DifficultyBreakdown difficultyBreakdown
     ) {
+        public PlayerPowerDiagnostics(
+                PlayerBasePower power,
+                int powerReleasePercent,
+                double normalizedMelee,
+                double normalizedStrike,
+                double normalizedKi,
+                boolean overhaulDetected,
+                boolean ignoreStrikeAsSpeed,
+                boolean uncappedOverhaulMode
+        ) {
+            this(
+                    power,
+                    powerReleasePercent,
+                    normalizedMelee,
+                    normalizedStrike,
+                    normalizedKi,
+                    overhaulDetected,
+                    ignoreStrikeAsSpeed,
+                    uncappedOverhaulMode,
+                    PlayerDataState.LOADED,
+                    DifficultyBreakdown.UNSELECTED
+            );
+        }
+
+        public PlayerDataState safeDataState() {
+            return (dataState != null) ? dataState : PlayerDataState.NOT_CREATED;
+        }
+
+        public DifficultyBreakdown safeDifficultyBreakdown() {
+            return (difficultyBreakdown != null) ? difficultyBreakdown : DifficultyBreakdown.UNSELECTED;
+        }
+
         public static PlayerPowerDiagnostics defaultDiagnostics() {
             boolean overhaul = isDmzRevampLoaded();
             return new PlayerPowerDiagnostics(
@@ -90,7 +170,9 @@ public final class DmzScalingHelpers {
                     0.0,
                     overhaul,
                     shouldIgnoreStrikeAsSpeed(overhaul),
-                    isEffectiveOverhaulUncappedMode(overhaul)
+                    isEffectiveOverhaulUncappedMode(overhaul),
+                    PlayerDataState.NOT_CREATED,
+                    DifficultyBreakdown.UNSELECTED
             );
         }
     }
@@ -621,10 +703,176 @@ public final class DmzScalingHelpers {
     }
 
     /**
+     * Classifies a player's DragonMine Z StatsData readiness on the server.
+     * In a brand-new world, DragonMine Z only sets isDataLoaded=true on disk load or clone/respawn,
+     * never on CreateCharacterC2S; therefore a newly created character is recognized via
+     * hasCreatedCharacter, difficultyChosen, or progressed level/maxHealth.
+     */
+    public static PlayerDataState classifyPlayerDataState(
+            boolean dataLoaded,
+            boolean hasCreatedCharacter,
+            boolean difficultyChosen,
+            int level,
+            float maxHealth
+    ) {
+        if (dataLoaded) {
+            return PlayerDataState.LOADED;
+        }
+        if (hasCreatedCharacter || difficultyChosen || level > 1 || maxHealth > 20.0f) {
+            return PlayerDataState.NEW_WORLD_CHARACTER;
+        }
+        return PlayerDataState.NOT_CREATED;
+    }
+
+    public static String normalizeDualDifficultyMode(String rawMode) {
+        if (rawMode == null || rawMode.isBlank()) {
+            return "HIGHEST";
+        }
+        String norm = rawMode.trim().toUpperCase(Locale.ROOT);
+        return switch (norm) {
+            case "HIGHEST", "STACK", "STORY_ONLY", "ULTRA_ONLY" -> norm;
+            default -> "HIGHEST";
+        };
+    }
+
+    /**
+     * Evaluates both difficulty layers independently (DMZ / OVERHAUL Story + DMZ Ultra Beyond Hard)
+     * plus optional Overhaul Prestige difficulty multiplier according to dualDifficultyMode
+     * (HIGHEST, STACK, STORY_ONLY, ULTRA_ONLY).
+     */
+    public static DifficultyBreakdown evaluateDualDifficulty(
+            boolean storyChosen,
+            String storyName,
+            double storyHpMult,
+            double storyDmgMult,
+            double hardHpMult,
+            double hardDmgMult,
+            boolean ultraChosen,
+            String ultraTierId,
+            double ultraTierHpMult,
+            double ultraTierDmgMult,
+            String dualModeRaw,
+            double prestigeMultiplier
+    ) {
+        String mode = normalizeDualDifficultyMode(dualModeRaw);
+        double sHp = storyChosen ? sanitizePositive(storyHpMult, 1.0) : 1.0;
+        double sDmg = storyChosen ? sanitizePositive(storyDmgMult, 1.0) : 1.0;
+        String storyLabel = storyChosen ? formatDifficultyName(storyName) : "Not Selected";
+
+        double hHp = sanitizePositive(hardHpMult, 2.0);
+        double hDmg = sanitizePositive(hardDmgMult, 1.5);
+        double uRawHp = ultraChosen ? sanitizePositive(ultraTierHpMult, 1.0) : 1.0;
+        double uRawDmg = ultraChosen ? sanitizePositive(ultraTierDmgMult, 1.0) : 1.0;
+        double uEffHp = ultraChosen ? hHp * uRawHp : 1.0;
+        double uEffDmg = ultraChosen ? hDmg * uRawDmg : 1.0;
+        String ultraLabel = ultraChosen ? formatDifficultyName(ultraTierId) : "Standard";
+
+        double pMult = (Double.isFinite(prestigeMultiplier) && prestigeMultiplier > 1.0) ? prestigeMultiplier : 1.0;
+
+        boolean chosen = false;
+        String label = DifficultyScale.UNSELECTED.label();
+        double finalHp = 1.0;
+        double finalDmg = 1.0;
+
+        switch (mode) {
+            case "STORY_ONLY" -> {
+                if (storyChosen) {
+                    chosen = true;
+                    label = storyLabel;
+                    finalHp = sHp;
+                    finalDmg = sDmg;
+                }
+            }
+            case "ULTRA_ONLY" -> {
+                if (ultraChosen) {
+                    chosen = true;
+                    label = ultraLabel + " (DMZ Ultra)";
+                    finalHp = uEffHp;
+                    finalDmg = uEffDmg;
+                }
+            }
+            case "STACK" -> {
+                if (storyChosen && ultraChosen) {
+                    chosen = true;
+                    label = storyLabel + " + " + ultraLabel;
+                    finalHp = sHp * uRawHp;
+                    finalDmg = sDmg * uRawDmg;
+                } else if (storyChosen) {
+                    chosen = true;
+                    label = storyLabel;
+                    finalHp = sHp;
+                    finalDmg = sDmg;
+                } else if (ultraChosen) {
+                    chosen = true;
+                    label = ultraLabel + " (DMZ Ultra)";
+                    finalHp = uEffHp;
+                    finalDmg = uEffDmg;
+                }
+            }
+            default -> { // HIGHEST
+                if (storyChosen && ultraChosen) {
+                    chosen = true;
+                    finalHp = Math.max(sHp, uEffHp);
+                    finalDmg = Math.max(sDmg, uEffDmg);
+                    if (finalHp > sHp + 1.0e-6 || finalDmg > sDmg + 1.0e-6) {
+                        label = "HARD".equalsIgnoreCase(storyName)
+                                ? ultraLabel + " (DMZ Ultra)"
+                                : storyLabel + " · " + ultraLabel;
+                    } else {
+                        label = storyLabel;
+                    }
+                } else if (storyChosen) {
+                    chosen = true;
+                    label = storyLabel;
+                    finalHp = sHp;
+                    finalDmg = sDmg;
+                } else if (ultraChosen) {
+                    chosen = true;
+                    label = ultraLabel + " (DMZ Ultra)";
+                    finalHp = uEffHp;
+                    finalDmg = uEffDmg;
+                }
+            }
+        }
+
+        if (pMult > 1.0) {
+            if (chosen) {
+                finalHp *= pMult;
+                finalDmg *= pMult;
+                label = label + String.format(Locale.ROOT, " (Prestige x%.2f)", pMult);
+            } else {
+                chosen = true;
+                finalHp = pMult;
+                finalDmg = pMult;
+                label = String.format(Locale.ROOT, "Prestige x%.2f", pMult);
+            }
+        }
+
+        DifficultyScale effective = chosen
+                ? new DifficultyScale(true, label, finalHp, finalDmg)
+                : DifficultyScale.UNSELECTED;
+
+        return new DifficultyBreakdown(
+                storyChosen,
+                storyLabel,
+                sHp,
+                sDmg,
+                ultraChosen,
+                ultraLabel,
+                uRawHp,
+                uRawDmg,
+                uEffHp,
+                uEffDmg,
+                pMult,
+                mode,
+                effective
+        );
+    }
+
+    /**
      * Combines DragonMine Z / DMZ: OVERHAUL story difficulty (Easy, Normal, Hard, Nightmare, You Must DIE)
-     * with DMZ Ultra's optional Beyond Hard tier (Very Hard, Extreme, Legendary, Ultra Instinct),
-     * matching DMZ Ultra's exact Difficulty.over() stacking rule (never double-multiplying above Hard).
-     * While the player has not chosen a difficulty yet (clicked LATER), returns UNSELECTED (1.0x / 1.0x).
+     * with DMZ Ultra's optional Beyond Hard tier (Very Hard, Extreme, Legendary, Ultra Instinct)
+     * using the configured dualDifficultyMode.
      */
     public static DifficultyScale combineStoryAndUltraDifficulty(
             boolean difficultyChosen,
@@ -639,27 +887,20 @@ public final class DmzScalingHelpers {
             double ultraTierHpMult,
             double ultraTierDmgMult
     ) {
-        if (!difficultyChosen) {
-            return DifficultyScale.UNSELECTED;
-        }
-        double sHp = sanitizePositive(storyHpMult, 1.0);
-        double sDmg = sanitizePositive(storyDmgMult, 1.0);
-        String storyLabel = formatDifficultyName(storyName);
-
-        if (storyAtLeastHard && ultraTierAbove) {
-            double uHp = sanitizePositive(hardHpMult, 2.0) * sanitizePositive(ultraTierHpMult, 1.0);
-            double uDmg = sanitizePositive(hardDmgMult, 1.5) * sanitizePositive(ultraTierDmgMult, 1.0);
-            double finalHp = Math.max(sHp, uHp);
-            double finalDmg = Math.max(sDmg, uDmg);
-            if (finalHp > sHp + 1.0e-6 || finalDmg > sDmg + 1.0e-6) {
-                String ultraLabel = formatDifficultyName(ultraTierId);
-                String combinedLabel = "HARD".equalsIgnoreCase(storyName)
-                        ? ultraLabel + " (DMZ Ultra)"
-                        : storyLabel + " + " + ultraLabel;
-                return new DifficultyScale(true, combinedLabel, finalHp, finalDmg);
-            }
-        }
-        return new DifficultyScale(true, storyLabel, sHp, sDmg);
+        return evaluateDualDifficulty(
+                difficultyChosen,
+                storyName,
+                storyHpMult,
+                storyDmgMult,
+                hardHpMult,
+                hardDmgMult,
+                ultraTierAbove,
+                ultraTierId,
+                ultraTierHpMult,
+                ultraTierDmgMult,
+                DmzScalingConfig.getDualDifficultyMode(),
+                1.0
+        ).safeEffective();
     }
 
     public static String formatDifficultyName(String raw) {

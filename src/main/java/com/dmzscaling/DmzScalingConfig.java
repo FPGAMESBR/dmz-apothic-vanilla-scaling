@@ -91,6 +91,8 @@ public final class DmzScalingConfig {
     // --- [DifficultyScaling] ---
     public static final ForgeConfigSpec.BooleanValue ENABLE_DIFFICULTY_SCALING;
     public static final ForgeConfigSpec.BooleanValue DIFFICULTY_AFFECTS_NORMAL_MOBS;
+    public static final ForgeConfigSpec.ConfigValue<String> DUAL_DIFFICULTY_MODE;
+    public static final ForgeConfigSpec.BooleanValue INCLUDE_OVERHAUL_PRESTIGE_DIFFICULTY;
 
     // Default Lists
     public static final List<String> DEFAULT_ALLOWED_BOSS_NAMESPACES = List.of("dragonminez", "dmzultra", "dmzrevamp");
@@ -520,6 +522,20 @@ public final class DmzScalingConfig {
                 .comment("When true and enableDifficultyScaling is true, normal hostile mobs (VanillaMobScaling) also scale with the chosen story difficulty.")
                 .define("difficultyAffectsNormalMobs", true);
 
+        DUAL_DIFFICULTY_MODE = b
+                .comment(
+                        "How to combine DMZ / DMZ: OVERHAUL Story Difficulty with DMZ Ultra's Beyond Hard tier when both mods are installed:",
+                        "- HIGHEST (default, recommended): uses the higher multiplier between Story and DMZ Ultra (Hard * Tier), working even if only one layer is chosen and never accidentally double-multiplying.",
+                        "- STACK: multiplies DMZ Ultra's raw tier bonus (tier.health / tier.damage) on top of the chosen Story difficulty (e.g. Nightmare 4x/2.5x * Ultra Instinct 2.3x/1.5x = 9.2x/3.75x).",
+                        "- STORY_ONLY: uses only DragonMine Z / DMZ: OVERHAUL Story Difficulty.",
+                        "- ULTRA_ONLY: uses only DMZ Ultra's Beyond Hard tier."
+                )
+                .define("dualDifficultyMode", "HIGHEST");
+
+        INCLUDE_OVERHAUL_PRESTIGE_DIFFICULTY = b
+                .comment("Optional: when true and DMZ: OVERHAUL (dmzrevamp) is loaded, also multiplies scaled entity HP and damage by PrestigeSystem.storyDifficultyMultiplier(StatsData). Disabled by default.")
+                .define("includeOverhaulPrestigeDifficulty", false);
+
         b.pop();
 
         SPEC = b.build();
@@ -651,6 +667,8 @@ public final class DmzScalingConfig {
     public static boolean isUncappedBossScalingWithOverhaul() { return safeBool(UNCAPPED_BOSS_SCALING_WITH_OVERHAUL, true); }
     public static boolean isEnableDifficultyScaling() { return safeBool(ENABLE_DIFFICULTY_SCALING, true); }
     public static boolean isDifficultyAffectsNormalMobs() { return safeBool(DIFFICULTY_AFFECTS_NORMAL_MOBS, true); }
+    public static String getDualDifficultyMode() { return safeString(DUAL_DIFFICULTY_MODE, "HIGHEST"); }
+    public static boolean isIncludeOverhaulPrestigeDifficulty() { return safeBool(INCLUDE_OVERHAUL_PRESTIGE_DIFFICULTY, false); }
 
     public static boolean isBlacklistedEntity(String entityId) {
         if (entityId == null || entityId.isEmpty()) {

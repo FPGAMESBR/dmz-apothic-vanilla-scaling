@@ -390,12 +390,75 @@ public final class DmzScalingSelfTest {
         // 10. Story Difficulty Scaling (DMZ Easy/Normal/Hard + DMZ Ultra Beyond Hard + DMZ: OVERHAUL Nightmare/You Must DIE + LATER unselected)
         assertTrue("Difficulty scaling enabled by default", DmzScalingConfig.isEnableDifficultyScaling());
         assertTrue("Difficulty affects normal mobs by default", DmzScalingConfig.isDifficultyAffectsNormalMobs());
+        assertTrue("Dual difficulty mode defaults to HIGHEST", "HIGHEST".equals(DmzScalingConfig.getDualDifficultyMode()));
+        assertFalse("Overhaul prestige difficulty multiplier disabled by default", DmzScalingConfig.isIncludeOverhaulPrestigeDifficulty());
+
+        // 10a. New World StatsData readiness classification (Bug #1 fix)
+        assertTrue("isDataLoaded=true classifies as LOADED",
+                DmzScalingHelpers.classifyPlayerDataState(true, false, false, 1, 20.0f) == DmzScalingHelpers.PlayerDataState.LOADED);
+        assertTrue("New world created character (isDataLoaded=false, hasCreatedCharacter=true) classifies as NEW_WORLD_CHARACTER",
+                DmzScalingHelpers.classifyPlayerDataState(false, true, false, 1, 20.0f) == DmzScalingHelpers.PlayerDataState.NEW_WORLD_CHARACTER);
+        assertTrue("New world chosen difficulty (isDataLoaded=false, difficultyChosen=true) classifies as NEW_WORLD_CHARACTER",
+                DmzScalingHelpers.classifyPlayerDataState(false, false, true, 1, 20.0f) == DmzScalingHelpers.PlayerDataState.NEW_WORLD_CHARACTER);
+        assertTrue("New world progressed level (isDataLoaded=false, level=5) classifies as NEW_WORLD_CHARACTER",
+                DmzScalingHelpers.classifyPlayerDataState(false, false, false, 5, 20.0f) == DmzScalingHelpers.PlayerDataState.NEW_WORLD_CHARACTER);
+        assertTrue("New world progressed maxHP (isDataLoaded=false, maxHp=60) classifies as NEW_WORLD_CHARACTER",
+                DmzScalingHelpers.classifyPlayerDataState(false, false, false, 1, 60.0f) == DmzScalingHelpers.PlayerDataState.NEW_WORLD_CHARACTER);
+        assertTrue("Brand new player without character or difficulty classifies as NOT_CREATED",
+                DmzScalingHelpers.classifyPlayerDataState(false, false, false, 1, 20.0f) == DmzScalingHelpers.PlayerDataState.NOT_CREATED);
+        assertTrue("NEW_WORLD_CHARACTER is ready for scaling",
+                DmzScalingHelpers.PlayerDataState.NEW_WORLD_CHARACTER.isReadyForScaling());
+        assertFalse("NOT_CREATED is not ready for scaling",
+                DmzScalingHelpers.PlayerDataState.NOT_CREATED.isReadyForScaling());
 
         DmzScalingHelpers.DifficultyScale diffUnselected = DmzScalingHelpers.combineStoryAndUltraDifficulty(
-                false, "HARD", 2.0, 1.5, true, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5);
-        assertFalse("Unselected (LATER) marks chosen=false", diffUnselected.chosen());
+                false, "NORMAL", 1.0, 1.0, false, 2.0, 1.5, false, "standard", 1.0, 1.0);
+        assertFalse("Unselected (neither Story nor Ultra chosen) marks chosen=false", diffUnselected.chosen());
         assertNear("Unselected HP stays 1.0x", diffUnselected.hpMultiplier(), 1.0, 0.001);
         assertNear("Unselected DMG stays 1.0x", diffUnselected.damageMultiplier(), 1.0, 0.001);
+
+        // 10b. Dual difficulty independent evaluation across HIGHEST, STACK, STORY_ONLY, ULTRA_ONLY (Bug #2 fix)
+        DmzScalingHelpers.DifficultyBreakdown ultraOnlyNoStory = DmzScalingHelpers.evaluateDualDifficulty(
+                false, "NORMAL", 1.0, 1.0, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5, "HIGHEST", 1.0);
+        assertTrue("Ultra Instinct works even when DMZ Story is Not Selected (HIGHEST)", ultraOnlyNoStory.effective().chosen());
+        assertNear("Not Selected + Ultra Instinct HP = 4.60x", ultraOnlyNoStory.effective().hpMultiplier(), 4.60, 0.001);
+        assertNear("Not Selected + Ultra Instinct DMG = 2.25x", ultraOnlyNoStory.effective().damageMultiplier(), 2.25, 0.001);
+
+        DmzScalingHelpers.DifficultyBreakdown normalPlusUltraHighest = DmzScalingHelpers.evaluateDualDifficulty(
+                true, "NORMAL", 1.0, 1.0, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5, "HIGHEST", 1.0);
+        assertNear("Normal Story + Ultra Instinct in HIGHEST uses Ultra 4.60x HP", normalPlusUltraHighest.effective().hpMultiplier(), 4.60, 0.001);
+        assertNear("Normal Story + Ultra Instinct in HIGHEST uses Ultra 2.25x DMG", normalPlusUltraHighest.effective().damageMultiplier(), 2.25, 0.001);
+
+        DmzScalingHelpers.DifficultyBreakdown nightmarePlusUltraStack = DmzScalingHelpers.evaluateDualDifficulty(
+                true, "NIGHTMARE", 4.0, 2.5, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5, "STACK", 1.0);
+        assertNear("Nightmare + Ultra Instinct in STACK multiplies HP = 9.20x", nightmarePlusUltraStack.effective().hpMultiplier(), 9.20, 0.001);
+        assertNear("Nightmare + Ultra Instinct in STACK multiplies DMG = 3.75x", nightmarePlusUltraStack.effective().damageMultiplier(), 3.75, 0.001);
+        assertTrue("STACK label combines Story + Ultra", "Nightmare + Ultra Instinct".equals(nightmarePlusUltraStack.effective().label()));
+
+        DmzScalingHelpers.DifficultyBreakdown storyOnlyMode = DmzScalingHelpers.evaluateDualDifficulty(
+                true, "NIGHTMARE", 4.0, 2.5, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5, "STORY_ONLY", 1.0);
+        assertNear("STORY_ONLY ignores Ultra HP and keeps Nightmare 4.0x", storyOnlyMode.effective().hpMultiplier(), 4.0, 0.001);
+        assertNear("STORY_ONLY ignores Ultra DMG and keeps Nightmare 2.5x", storyOnlyMode.effective().damageMultiplier(), 2.5, 0.001);
+
+        DmzScalingHelpers.DifficultyBreakdown storyOnlyUnselected = DmzScalingHelpers.evaluateDualDifficulty(
+                false, "NORMAL", 1.0, 1.0, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5, "STORY_ONLY", 1.0);
+        assertFalse("STORY_ONLY stays unselected when Story not chosen even if Ultra is set", storyOnlyUnselected.effective().chosen());
+
+        DmzScalingHelpers.DifficultyBreakdown ultraOnlyMode = DmzScalingHelpers.evaluateDualDifficulty(
+                true, "YOU_MUST_DIE", 8.0, 5.0, 2.0, 1.5, true, "ultra_instinct", 2.3, 1.5, "ULTRA_ONLY", 1.0);
+        assertNear("ULTRA_ONLY ignores You Must DIE and uses Ultra Instinct 4.60x HP", ultraOnlyMode.effective().hpMultiplier(), 4.60, 0.001);
+        assertNear("ULTRA_ONLY ignores You Must DIE and uses Ultra Instinct 2.25x DMG", ultraOnlyMode.effective().damageMultiplier(), 2.25, 0.001);
+
+        DmzScalingHelpers.DifficultyBreakdown ultraOnlyStandard = DmzScalingHelpers.evaluateDualDifficulty(
+                true, "HARD", 2.0, 1.5, 2.0, 1.5, false, "standard", 1.0, 1.0, "ULTRA_ONLY", 1.0);
+        assertFalse("ULTRA_ONLY stays unselected when Ultra tier is Standard", ultraOnlyStandard.effective().chosen());
+
+        DmzScalingHelpers.DifficultyBreakdown withPrestige = DmzScalingHelpers.evaluateDualDifficulty(
+                true, "HARD", 2.0, 1.5, 2.0, 1.5, false, "standard", 1.0, 1.0, "HIGHEST", 1.5);
+        assertNear("Overhaul Prestige 1.5x multiplies Hard HP 2.0 -> 3.0x", withPrestige.effective().hpMultiplier(), 3.0, 0.001);
+        assertNear("Overhaul Prestige 1.5x multiplies Hard DMG 1.5 -> 2.25x", withPrestige.effective().damageMultiplier(), 2.25, 0.001);
+        assertTrue("Unknown dualDifficultyMode normalizes to HIGHEST",
+                "HIGHEST".equals(DmzScalingHelpers.normalizeDualDifficultyMode("invalid_mode")));
 
         DmzScalingHelpers.DifficultyScale diffEasy = DmzScalingHelpers.combineStoryAndUltraDifficulty(
                 true, "EASY", 0.75, 0.5, false, 2.0, 1.5, false, "standard", 1.0, 1.0);
