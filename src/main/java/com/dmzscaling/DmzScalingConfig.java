@@ -32,6 +32,9 @@ public final class DmzScalingConfig {
     public static final ForgeConfigSpec.DoubleValue MOB_DAMAGE_PER_DMZ_LEVEL;
     public static final ForgeConfigSpec.DoubleValue MOB_MAX_DAMAGE_MULTIPLIER;
     public static final ForgeConfigSpec.DoubleValue MOB_MAX_BONUS_ARMOR;
+    public static final ForgeConfigSpec.DoubleValue MOB_DIFFICULTY_SCALE_FACTOR;
+    public static final ForgeConfigSpec.DoubleValue MOB_HARD_MAX_HP_MULTIPLIER;
+    public static final ForgeConfigSpec.DoubleValue MOB_HARD_MAX_DAMAGE_MULTIPLIER;
     public static final ForgeConfigSpec.DoubleValue MOB_PLAYER_SCAN_RANGE;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ENTITY_BLACKLIST;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> EXTRA_MOB_NAMESPACES;
@@ -88,6 +91,12 @@ public final class DmzScalingConfig {
     public static final ForgeConfigSpec.BooleanValue AUTO_DETECT_DMZ_OVERHAUL;
     public static final ForgeConfigSpec.BooleanValue UNCAPPED_BOSS_SCALING_WITH_OVERHAUL;
 
+    // --- [DmzSparkingAndUltraCompat] ---
+    public static final ForgeConfigSpec.BooleanValue AUTO_DETECT_DMZ_SPARKING;
+    public static final ForgeConfigSpec.BooleanValue UNCAPPED_BOSS_SCALING_WITH_SPARKING;
+    public static final ForgeConfigSpec.BooleanValue AUTO_DETECT_DMZ_ULTRA;
+    public static final ForgeConfigSpec.BooleanValue UNCAPPED_BOSS_SCALING_WITH_ULTRA;
+
     // --- [DifficultyScaling] ---
     public static final ForgeConfigSpec.BooleanValue ENABLE_DIFFICULTY_SCALING;
     public static final ForgeConfigSpec.BooleanValue DIFFICULTY_AFFECTS_NORMAL_MOBS;
@@ -95,14 +104,16 @@ public final class DmzScalingConfig {
     public static final ForgeConfigSpec.BooleanValue INCLUDE_OVERHAUL_PRESTIGE_DIFFICULTY;
 
     // Default Lists
-    public static final List<String> DEFAULT_ALLOWED_BOSS_NAMESPACES = List.of("dragonminez", "dmzultra", "dmzrevamp");
+    public static final List<String> DEFAULT_ALLOWED_BOSS_NAMESPACES = List.of("dragonminez", "dmzsparking", "dmzultra", "dmzrevamp");
     public static final List<String> DEFAULT_PRESERVED_BOSS_DIMS = List.of("twilightforest:twilight_forest");
     public static final List<String> DEFAULT_ENTITY_BLACKLIST = List.of(
             "minecraft:silverfish",
             "minecraft:endermite",
             "born_in_chaos_v1:phantom_bomb_entity",
             "born_in_chaos_v1:pumpkin_bomb",
-            "born_in_chaos_v1:maggot"
+            "born_in_chaos_v1:maggot",
+            "dmzsparking:training_post",
+            "dmzsparking:sparking_wave"
     );
     public static final List<String> DEFAULT_EXTRA_MOB_NAMESPACES = List.of(
             "born_in_chaos_v1"
@@ -252,31 +263,46 @@ public final class DmzScalingConfig {
 
         MOB_BASE_HP_MULTIPLIER = b
                 .comment("Minimum HP multiplier for hostile mobs at DMZ level 1.")
-                .defineInRange("baseHpMultiplier", 1.5, 1.0, 50.0);
+                .defineInRange("baseHpMultiplier", 1.25, 1.0, 50.0);
 
         MOB_HP_PER_DMZ_LEVEL = b
-                .comment("Additional HP multiplier added per DMZ player level (e.g. 0.015 = +1.5x per 100 levels).")
-                .defineInRange("hpMultiplierPerDmzLevel", 0.015, 0.0, 5.0);
+                .comment("Additional HP multiplier added per DMZ player level (e.g. 0.006 = +0.6x per 100 levels).")
+                .defineInRange("hpMultiplierPerDmzLevel", 0.006, 0.0, 5.0);
 
         MOB_MAX_HP_MULTIPLIER = b
-                .comment("Hard cap on hostile mob HP multiplier (default 6.0x -> 20 HP zombie caps at 120 HP).")
-                .defineInRange("maxHpMultiplier", 6.0, 1.0, 200.0);
+                .comment("Maximum level-based HP multiplier for hostile mobs on Normal difficulty (default 4.0x -> 20 HP zombie = 80 HP).")
+                .defineInRange("maxHpMultiplier", 4.0, 1.0, 200.0);
 
         MOB_BASE_DAMAGE_MULTIPLIER = b
                 .comment("Minimum attack/projectile damage multiplier for hostile mobs at DMZ level 1.")
-                .defineInRange("baseDamageMultiplier", 1.25, 1.0, 20.0);
+                .defineInRange("baseDamageMultiplier", 1.10, 1.0, 20.0);
 
         MOB_DAMAGE_PER_DMZ_LEVEL = b
                 .comment("Additional damage multiplier added per DMZ player level.")
-                .defineInRange("damageMultiplierPerDmzLevel", 0.008, 0.0, 2.0);
+                .defineInRange("damageMultiplierPerDmzLevel", 0.004, 0.0, 2.0);
 
         MOB_MAX_DAMAGE_MULTIPLIER = b
-                .comment("Hard cap on hostile mob damage multiplier.")
-                .defineInRange("maxDamageMultiplier", 3.5, 1.0, 100.0);
+                .comment("Maximum level-based damage multiplier for hostile mobs on Normal difficulty.")
+                .defineInRange("maxDamageMultiplier", 2.5, 1.0, 100.0);
 
         MOB_MAX_BONUS_ARMOR = b
                 .comment("Maximum flat bonus armor granted to hostile mobs at high DMZ levels.")
-                .defineInRange("maxBonusArmor", 6.0, 0.0, 30.0);
+                .defineInRange("maxBonusArmor", 4.0, 0.0, 30.0);
+
+        MOB_DIFFICULTY_SCALE_FACTOR = b
+                .comment(
+                        "Dampening factor (0.0 to 1.0) applied to DMZ Story / Ultra difficulty multipliers on normal hostile mobs when difficultyAffectsNormalMobs is true.",
+                        "Effective difficulty factor = 1.0 + (difficulty - 1.0) * difficultyScaleFactor (e.g. 0.25 turns You Must DIE 8.0x into 2.75x so ambient Zombies never become 900+ HP sponges)."
+                )
+                .defineInRange("difficultyScaleFactor", 0.25, 0.0, 1.0);
+
+        MOB_HARD_MAX_HP_MULTIPLIER = b
+                .comment("Absolute hard cap on normal hostile mob HP multiplier AFTER difficulty scaling (default 6.0x -> 20 HP zombie NEVER exceeds 120 HP, even on You Must DIE or STACK).")
+                .defineInRange("hardMaxHpMultiplier", 6.0, 1.0, 50.0);
+
+        MOB_HARD_MAX_DAMAGE_MULTIPLIER = b
+                .comment("Absolute hard cap on normal hostile mob damage multiplier AFTER difficulty scaling.")
+                .defineInRange("hardMaxDamageMultiplier", 3.5, 1.0, 20.0);
 
         MOB_PLAYER_SCAN_RANGE = b
                 .comment("Radius (in blocks) to find the nearest player when scaling a spawning mob.")
@@ -318,8 +344,8 @@ public final class DmzScalingConfig {
                 .defineInRange("minHpMultiplier", 2.5, 1.0, 500.0);
 
         MINIBOSS_MAX_HP_MULTIPLIER = b
-                .comment("Maximum HP multiplier cap for mini-bosses.")
-                .defineInRange("maxHpMultiplier", 40.0, 1.0, 2000.0);
+                .comment("Maximum HP multiplier cap for mini-bosses when uncapped addon mode is inactive.")
+                .defineInRange("maxHpMultiplier", 200.0, 1.0, 5000.0);
 
         MINIBOSS_TARGET_BASE_HITS = b
                 .comment("Target number of untransformed DMZ BASE-power attacks needed to defeat a mini-boss.")
@@ -330,8 +356,8 @@ public final class DmzScalingConfig {
                 .defineInRange("minDamageMultiplier", 1.5, 1.0, 100.0);
 
         MINIBOSS_MAX_DAMAGE_MULTIPLIER = b
-                .comment("Maximum damage multiplier for mini-boss attacks.")
-                .defineInRange("maxDamageMultiplier", 12.0, 1.0, 200.0);
+                .comment("Maximum damage multiplier for mini-boss attacks when uncapped addon mode is inactive.")
+                .defineInRange("maxDamageMultiplier", 25.0, 1.0, 500.0);
 
         MINIBOSS_MAX_HIT_PERCENT_PLAYER_HP = b
                 .comment("Post-DEF soft cap on a single scaled mini-boss direct hit as a fraction of the victim player's max HP (0.22 = 22%). Set 0 to disable.")
@@ -389,8 +415,8 @@ public final class DmzScalingConfig {
                 .defineInRange("minHpMultiplier", 5.0, 1.0, 1000.0);
 
         BOSS_MAX_HP_MULTIPLIER = b
-                .comment("Maximum HP multiplier cap for main bosses (default 250.0x -> Ender Dragon up to 50,000 HP, Wither up to 75,000 HP).")
-                .defineInRange("maxHpMultiplier", 250.0, 1.0, 5000.0);
+                .comment("Maximum HP multiplier cap for main bosses when uncapped addon mode is inactive (default 1500.0x -> Ender Dragon up to 300,000 HP).")
+                .defineInRange("maxHpMultiplier", 1500.0, 1.0, 50000.0);
 
         BOSS_TARGET_BASE_HITS = b
                 .comment("Target number of untransformed DMZ BASE-power hits needed to defeat a main boss (transforming makes it faster).")
@@ -401,8 +427,8 @@ public final class DmzScalingConfig {
                 .defineInRange("minDamageMultiplier", 2.0, 1.0, 200.0);
 
         BOSS_MAX_DAMAGE_MULTIPLIER = b
-                .comment("Maximum damage multiplier for main boss attacks.")
-                .defineInRange("maxDamageMultiplier", 25.0, 1.0, 500.0);
+                .comment("Maximum damage multiplier for main boss attacks when uncapped addon mode is inactive.")
+                .defineInRange("maxDamageMultiplier", 60.0, 1.0, 1000.0);
 
         BOSS_MAX_HIT_PERCENT_PLAYER_HP = b
                 .comment("Post-DEF soft cap on a single scaled boss hit as a fraction of the victim player's max HP (0.28 = 28%). Prevents unfair 1-shots. Set 0 to disable.")
@@ -501,10 +527,33 @@ public final class DmzScalingConfig {
         UNCAPPED_BOSS_SCALING_WITH_OVERHAUL = b
                 .comment(
                         "When true and DragonMine Z: OVERHAUL (dmzrevamp) is loaded, removes the maxHpMultiplier and maxDamageMultiplier ceilings for Bosses & Mini-Bosses so scaling keeps up with Overhaul's unlimited attributes and Prestige.",
-                        "Normal hostile mobs (VanillaMobScaling) ALWAYS keep their configured maxHpMultiplier/maxDamageMultiplier caps even when Overhaul is active.",
+                        "Normal hostile mobs (VanillaMobScaling) ALWAYS keep their configured hardMaxHpMultiplier/hardMaxDamageMultiplier caps even when Overhaul is active.",
                         "Protected by a 1,000,000,000 HP internal float-overflow safety ceiling and the Stage 2 Post-DEF anti-oneshot soft caps (maxHitPercentOfPlayerHp / maxDotHitPercentOfPlayerHp)."
                 )
                 .define("uncappedBossScalingWithOverhaul", true);
+
+        b.pop();
+
+        b.comment(
+                "Automatic compatibility with DMZ: Sparking (dmzsparking) and DMZ: Ultra (dmzultra).",
+                "Both add Dragon Ball Super / Endgame sagas (Beerus, Golden Frieza, Black, ToP, Broly, Cell Max, Moro, Granolah, Godfall) and stronger multi-stack transformations."
+        ).push("DmzSparkingAndUltraCompat");
+
+        AUTO_DETECT_DMZ_SPARKING = b
+                .comment("When true, detects DMZ: Sparking (dmzsparking) automatically and allows dmzsparking bosses in Apotheosis filters.")
+                .define("autoDetectDmzSparking", true);
+
+        UNCAPPED_BOSS_SCALING_WITH_SPARKING = b
+                .comment("When true and DMZ: Sparking (dmzsparking) is loaded, removes maxHpMultiplier/maxDamageMultiplier ceilings for Bosses & Mini-Bosses so scaling keeps up with Dragon Ball Super / Sparking sagas (protected by 1B HP safety ceiling and Stage 2 soft caps).")
+                .define("uncappedBossScalingWithSparking", true);
+
+        AUTO_DETECT_DMZ_ULTRA = b
+                .comment("When true, detects DMZ: Ultra (dmzultra) automatically.")
+                .define("autoDetectDmzUltra", true);
+
+        UNCAPPED_BOSS_SCALING_WITH_ULTRA = b
+                .comment("When true and DMZ: Ultra (dmzultra) is loaded, removes maxHpMultiplier/maxDamageMultiplier ceilings for Bosses & Mini-Bosses so scaling keeps up with Ultra/Godfall sagas (protected by 1B HP safety ceiling and Stage 2 soft caps).")
+                .define("uncappedBossScalingWithUltra", true);
 
         b.pop();
 
@@ -615,22 +664,25 @@ public final class DmzScalingConfig {
     }
 
     public static boolean isMobScalingEnabled() { return safeBool(ENABLE_VANILLA_MOB_SCALING, true); }
-    public static double getMobBaseHpMult() { return safeDouble(MOB_BASE_HP_MULTIPLIER, 1.5); }
-    public static double getMobHpPerLevel() { return safeDouble(MOB_HP_PER_DMZ_LEVEL, 0.015); }
-    public static double getMobMaxHpMult() { return safeDouble(MOB_MAX_HP_MULTIPLIER, 6.0); }
-    public static double getMobBaseDmgMult() { return safeDouble(MOB_BASE_DAMAGE_MULTIPLIER, 1.25); }
-    public static double getMobDmgPerLevel() { return safeDouble(MOB_DAMAGE_PER_DMZ_LEVEL, 0.008); }
-    public static double getMobMaxDmgMult() { return safeDouble(MOB_MAX_DAMAGE_MULTIPLIER, 3.5); }
-    public static double getMobMaxBonusArmor() { return safeDouble(MOB_MAX_BONUS_ARMOR, 6.0); }
+    public static double getMobBaseHpMult() { return safeDouble(MOB_BASE_HP_MULTIPLIER, 1.25); }
+    public static double getMobHpPerLevel() { return safeDouble(MOB_HP_PER_DMZ_LEVEL, 0.006); }
+    public static double getMobMaxHpMult() { return safeDouble(MOB_MAX_HP_MULTIPLIER, 4.0); }
+    public static double getMobBaseDmgMult() { return safeDouble(MOB_BASE_DAMAGE_MULTIPLIER, 1.10); }
+    public static double getMobDmgPerLevel() { return safeDouble(MOB_DAMAGE_PER_DMZ_LEVEL, 0.004); }
+    public static double getMobMaxDmgMult() { return safeDouble(MOB_MAX_DAMAGE_MULTIPLIER, 2.5); }
+    public static double getMobMaxBonusArmor() { return safeDouble(MOB_MAX_BONUS_ARMOR, 4.0); }
+    public static double getMobDifficultyScaleFactor() { return safeDouble(MOB_DIFFICULTY_SCALE_FACTOR, 0.25); }
+    public static double getMobHardMaxHpMult() { return safeDouble(MOB_HARD_MAX_HP_MULTIPLIER, 6.0); }
+    public static double getMobHardMaxDmgMult() { return safeDouble(MOB_HARD_MAX_DAMAGE_MULTIPLIER, 3.5); }
     public static double getMobScanRange() { return safeDouble(MOB_PLAYER_SCAN_RANGE, 96.0); }
 
     public static boolean isMinibossScalingEnabled() { return safeBool(ENABLE_VANILLA_MINIBOSS_SCALING, true); }
     public static boolean isEnableModdedMinibossPresets() { return safeBool(ENABLE_MODDED_MINIBOSS_PRESETS, true); }
     public static double getMinibossMinHpMult() { return safeDouble(MINIBOSS_MIN_HP_MULTIPLIER, 2.5); }
-    public static double getMinibossMaxHpMult() { return safeDouble(MINIBOSS_MAX_HP_MULTIPLIER, 40.0); }
+    public static double getMinibossMaxHpMult() { return safeDouble(MINIBOSS_MAX_HP_MULTIPLIER, 200.0); }
     public static double getMinibossTargetBaseHits() { return safeDouble(MINIBOSS_TARGET_BASE_HITS, 20.0); }
     public static double getMinibossMinDmgMult() { return safeDouble(MINIBOSS_MIN_DAMAGE_MULTIPLIER, 1.5); }
-    public static double getMinibossMaxDmgMult() { return safeDouble(MINIBOSS_MAX_DAMAGE_MULTIPLIER, 12.0); }
+    public static double getMinibossMaxDmgMult() { return safeDouble(MINIBOSS_MAX_DAMAGE_MULTIPLIER, 25.0); }
     public static double getMinibossMaxHitPct() { return safeDouble(MINIBOSS_MAX_HIT_PERCENT_PLAYER_HP, 0.22); }
     public static double getMinibossMaxDotHitPct() { return safeDouble(MINIBOSS_MAX_DOT_HIT_PERCENT_PLAYER_HP, 0.06); }
     public static double getMinibossBonusArmor() { return safeDouble(MINIBOSS_BONUS_ARMOR, 8.0); }
@@ -640,10 +692,10 @@ public final class DmzScalingConfig {
     public static boolean isEnableModdedBossPresets() { return safeBool(ENABLE_MODDED_BOSS_PRESETS, true); }
     public static boolean isEnableCataclysmBossScaling() { return safeBool(ENABLE_CATACLYSM_BOSS_SCALING, false); }
     public static double getBossMinHpMult() { return safeDouble(BOSS_MIN_HP_MULTIPLIER, 5.0); }
-    public static double getBossMaxHpMult() { return safeDouble(BOSS_MAX_HP_MULTIPLIER, 250.0); }
+    public static double getBossMaxHpMult() { return safeDouble(BOSS_MAX_HP_MULTIPLIER, 1500.0); }
     public static double getBossTargetBaseHits() { return safeDouble(BOSS_TARGET_BASE_HITS, 45.0); }
     public static double getBossMinDmgMult() { return safeDouble(BOSS_MIN_DAMAGE_MULTIPLIER, 2.0); }
-    public static double getBossMaxDmgMult() { return safeDouble(BOSS_MAX_DAMAGE_MULTIPLIER, 25.0); }
+    public static double getBossMaxDmgMult() { return safeDouble(BOSS_MAX_DAMAGE_MULTIPLIER, 60.0); }
     public static double getBossMaxHitPct() { return safeDouble(BOSS_MAX_HIT_PERCENT_PLAYER_HP, 0.28); }
     public static double getBossMaxDotHitPct() { return safeDouble(BOSS_MAX_DOT_HIT_PERCENT_PLAYER_HP, 0.08); }
     public static double getBossBonusArmor() { return safeDouble(BOSS_BONUS_ARMOR, 14.0); }
@@ -665,6 +717,10 @@ public final class DmzScalingConfig {
     public static boolean isSkipTamedAndOwnedEntities() { return safeBool(SKIP_TAMED_AND_OWNED_ENTITIES, true); }
     public static boolean isAutoDetectDmzOverhaul() { return safeBool(AUTO_DETECT_DMZ_OVERHAUL, true); }
     public static boolean isUncappedBossScalingWithOverhaul() { return safeBool(UNCAPPED_BOSS_SCALING_WITH_OVERHAUL, true); }
+    public static boolean isAutoDetectDmzSparking() { return safeBool(AUTO_DETECT_DMZ_SPARKING, true); }
+    public static boolean isUncappedBossScalingWithSparking() { return safeBool(UNCAPPED_BOSS_SCALING_WITH_SPARKING, true); }
+    public static boolean isAutoDetectDmzUltra() { return safeBool(AUTO_DETECT_DMZ_ULTRA, true); }
+    public static boolean isUncappedBossScalingWithUltra() { return safeBool(UNCAPPED_BOSS_SCALING_WITH_ULTRA, true); }
     public static boolean isEnableDifficultyScaling() { return safeBool(ENABLE_DIFFICULTY_SCALING, true); }
     public static boolean isDifficultyAffectsNormalMobs() { return safeBool(DIFFICULTY_AFFECTS_NORMAL_MOBS, true); }
     public static String getDualDifficultyMode() { return safeString(DUAL_DIFFICULTY_MODE, "HIGHEST"); }

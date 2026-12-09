@@ -55,13 +55,24 @@ public final class DmzScalingCommands {
         DmzScalingHelpers.ComputedScaling dragon = DmzScalingHelpers.computeVanillaBossScaling(200.0, power, diag.uncappedOverhaulMode());
         DmzScalingHelpers.ComputedScaling wither = DmzScalingHelpers.computeVanillaBossScaling(300.0, power, diag.uncappedOverhaulMode());
 
-        String overhaulStatus = diag.overhaulDetected()
-                ? (diag.uncappedOverhaulMode()
-                    ? "§aACTIVE §8(Uncapped Boss HP/DMG | SPD ignored)"
-                    : (diag.ignoreStrikeAsSpeed()
-                        ? "§eDETECTED §8(Standard Caps | SPD ignored)"
-                        : "§eDETECTED §8(autoDetectDmzOverhaul=false)"))
-                : "§7Not Loaded §8(Standard Caps)";
+        StringBuilder addonParts = new StringBuilder();
+        if (diag.overhaulDetected()) {
+            addonParts.append("§aOVERHAUL");
+        }
+        if (diag.sparkingDetected()) {
+            if (addonParts.length() > 0) addonParts.append(" §8| ");
+            addonParts.append("§bSparking");
+        }
+        if (diag.ultraDetected()) {
+            if (addonParts.length() > 0) addonParts.append(" §8| ");
+            addonParts.append("§dUltra");
+        }
+        String addonsSummary = (addonParts.length() > 0) ? addonParts.toString() : "§7None (Pure DMZ)";
+        String modeTag = diag.uncappedOverhaulMode()
+                ? "§aUncapped Boss HP/DMG"
+                : "§eStandard Caps";
+        String speedTag = diag.ignoreStrikeAsSpeed() ? " §8| §eSPD ignored" : "";
+        String overhaulStatus = addonsSummary + " §8(" + modeTag + speedTag + "§8)";
 
         String offenseBreakdown = diag.ignoreStrikeAsSpeed()
                 ? String.format("Melee %.1f | Ki %.1f | Strike IGNORED [SPD]", diag.normalizedMelee(), diag.normalizedKi())
@@ -97,7 +108,7 @@ public final class DmzScalingCommands {
 
         String header = String.format(
                 "§5=== [DMZ Apothic & Vanilla Scaling v1.2.1] ===\n"
-                        + "§7DMZ: OVERHAUL: %s\n"
+                        + "§7DMZ Addons: %s\n"
                         + "§7Player Data State: %s\n"
                         + "§7DMZ / Overhaul Story: %s\n"
                         + "§7DMZ Ultra Tier: %s\n"
@@ -105,7 +116,7 @@ public final class DmzScalingCommands {
                         + "§7Player BASE Power: §eLv.%d §8| §cBase MaxHP: %.0f §8| §6Base Offense: %.1f §8(Release %d%% -> 100%%)\n"
                         + "§7Normalized Offense: §f%s\n"
                         + "§7Party Mode: §b%s §8(+%.0f%% HP/extra player, cap %.1fx | Pets Protected: %s)\n"
-                        + "§7- §aHostile Mob (20 HP): §f%.0f HP §8(x%.2f HP | x%.2f DMG | +%.1f Armor)\n"
+                        + "§7- §aHostile Mob (20 HP): §f%.0f HP §8(x%.2f HP [HardCap %.1fx] | x%.2f DMG | +%.1f Armor)\n"
                         + "§7- §bWarden Mini-Boss (500 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Cap %.0f%% | DoT %.0f%%)\n"
                         + "§7- §dEnder Dragon (200 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Cap %.0f%% | DoT %.0f%%)\n"
                         + "§7- §dWither Boss (300 HP): §f%,.0f HP §8(x%.2f HP | x%.2f DMG | Regen Scaled: %s)",
@@ -120,7 +131,7 @@ public final class DmzScalingCommands {
                 DmzScalingConfig.getPartyBonusHpPerExtraPlayer() * 100.0,
                 DmzScalingConfig.getMaxPartyHpBonusMultiplier(),
                 DmzScalingConfig.isSkipTamedAndOwnedEntities() ? "ON" : "OFF",
-                20.0 * mob.hpMultiplier(), mob.hpMultiplier(), mob.damageMultiplier(), mob.bonusArmor(),
+                20.0 * mob.hpMultiplier(), mob.hpMultiplier(), DmzScalingConfig.getMobHardMaxHpMult(), mob.damageMultiplier(), mob.bonusArmor(),
                 500.0 * warden.hpMultiplier(), warden.hpMultiplier(), warden.damageMultiplier(),
                 DmzScalingConfig.getMinibossMaxHitPct() * 100.0, DmzScalingConfig.getMinibossMaxDotHitPct() * 100.0,
                 200.0 * dragon.hpMultiplier(), dragon.hpMultiplier(), dragon.damageMultiplier(),

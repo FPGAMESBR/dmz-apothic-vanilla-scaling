@@ -179,11 +179,11 @@ public final class VanillaScalingEvents {
 
         AttributeInstance maxHpAttr = living.m_21051_(Attributes.f_22276_);
         double vanillaHp = (maxHpAttr != null) ? Math.max(1.0, maxHpAttr.m_22115_()) : 20.0;
-        boolean uncappedOverhaul = DmzScalingHelpers.isEffectiveOverhaulUncappedMode(DmzScalingHelpers.isDmzRevampLoaded());
+        boolean uncappedBossMode = DmzScalingHelpers.isEffectiveUncappedBossMode();
 
         DmzScalingHelpers.ComputedScaling baseScaling = switch (tier) {
-            case VANILLA_BOSS -> DmzScalingHelpers.computeVanillaBossScaling(vanillaHp, sample.aggregatedPower(), uncappedOverhaul);
-            case VANILLA_MINIBOSS -> DmzScalingHelpers.computeVanillaMinibossScaling(vanillaHp, sample.aggregatedPower(), uncappedOverhaul);
+            case VANILLA_BOSS -> DmzScalingHelpers.computeVanillaBossScaling(vanillaHp, sample.aggregatedPower(), uncappedBossMode);
+            case VANILLA_MINIBOSS -> DmzScalingHelpers.computeVanillaMinibossScaling(vanillaHp, sample.aggregatedPower(), uncappedBossMode);
             case VANILLA_MOB -> DmzScalingHelpers.computeVanillaMobScaling(sample.aggregatedPower());
             default -> null;
         };
@@ -200,8 +200,8 @@ public final class VanillaScalingEvents {
 
         double tierMaxHpMult;
         if (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB) {
-            tierMaxHpMult = DmzScalingConfig.getMobMaxHpMult() * diffHpFactor;
-        } else if (uncappedOverhaul) {
+            tierMaxHpMult = Math.max(DmzScalingConfig.getMobMaxHpMult(), DmzScalingConfig.getMobHardMaxHpMult());
+        } else if (uncappedBossMode) {
             tierMaxHpMult = safeMaxHpMult;
         } else {
             double rawTierCap = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
@@ -679,8 +679,10 @@ public final class VanillaScalingEvents {
         try {
             StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
             boolean overhaulDetected = DmzScalingHelpers.isDmzRevampLoaded();
+            boolean sparkingDetected = DmzScalingHelpers.isDmzSparkingLoaded();
+            boolean ultraDetected = DmzScalingHelpers.isDmzUltraLoaded();
             boolean ignoreStrikeAsSpeed = DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(overhaulDetected);
-            boolean uncappedMode = DmzScalingHelpers.isEffectiveOverhaulUncappedMode(overhaulDetected);
+            boolean uncappedMode = DmzScalingHelpers.isEffectiveUncappedBossMode(overhaulDetected, sparkingDetected, ultraDetected);
 
             DmzScalingHelpers.PlayerDataState dataState;
             if (data == null) {
@@ -713,6 +715,8 @@ public final class VanillaScalingEvents {
                         0.0,
                         0.0,
                         overhaulDetected,
+                        sparkingDetected,
+                        ultraDetected,
                         ignoreStrikeAsSpeed,
                         uncappedMode,
                         dataState,
@@ -751,6 +755,8 @@ public final class VanillaScalingEvents {
                     normStrike,
                     normKi,
                     overhaulDetected,
+                    sparkingDetected,
+                    ultraDetected,
                     ignoreStrikeAsSpeed,
                     uncappedMode,
                     dataState,

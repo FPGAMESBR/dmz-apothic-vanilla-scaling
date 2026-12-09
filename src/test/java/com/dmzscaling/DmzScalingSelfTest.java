@@ -40,6 +40,8 @@ public final class DmzScalingSelfTest {
                 DmzScalingHelpers.classifyApotheosisBoss("dragonminez:bandit", false, true, true) == DmzScalingHelpers.Decision.KEEP_DMZ);
         assertTrue("DMZ Ultra entity kept via allowedBossNamespaces",
                 DmzScalingHelpers.classifyApotheosisBoss("dmzultra:arrancar", false, true, true) == DmzScalingHelpers.Decision.KEEP_DMZ);
+        assertTrue("DMZ Sparking entity kept via allowedBossNamespaces",
+                DmzScalingHelpers.classifyApotheosisBoss("dmzsparking:saga_beerus", false, true, true) == DmzScalingHelpers.Decision.KEEP_DMZ);
         assertTrue("DMZ Revamp entity kept via allowedBossNamespaces",
                 DmzScalingHelpers.classifyApotheosisBoss("dmzrevamp:saga_gogeta_base", false, true, true) == DmzScalingHelpers.Decision.KEEP_DMZ);
         assertTrue("Vanilla Zombie removed",
@@ -144,6 +146,12 @@ public final class DmzScalingSelfTest {
                 DmzScalingHelpers.classifyEntityId("minecraft:silverfish", true) == DmzScalingHelpers.ScalingTier.NONE);
         assertTrue("Endermite classifies as NONE",
                 DmzScalingHelpers.classifyEntityId("minecraft:endermite", true) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Sparking training_post is blacklisted as NONE",
+                DmzScalingHelpers.classifyEntityId("dmzsparking:training_post", true) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Sparking sparking_wave is blacklisted as NONE",
+                DmzScalingHelpers.classifyEntityId("dmzsparking:sparking_wave", true) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Sparking saga entity is NOT treated as normal VANILLA_MOB",
+                DmzScalingHelpers.classifyEntityId("dmzsparking:saga_beerus", true) == DmzScalingHelpers.ScalingTier.NONE);
         assertTrue("Zombie classifies as VANILLA_MOB",
                 DmzScalingHelpers.classifyEntityId("minecraft:zombie", true) == DmzScalingHelpers.ScalingTier.VANILLA_MOB);
         assertTrue("Warden classifies as VANILLA_MINIBOSS",
@@ -271,31 +279,38 @@ public final class DmzScalingSelfTest {
         // 7. Hybrid Scaling — Tier 3, Tier 2, Tier 1
         DmzScalingHelpers.ComputedScaling mobLv1 = DmzScalingHelpers.computeVanillaMobScaling(
                 new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0));
-        assertNear("Mob Lv1 HP mult", mobLv1.hpMultiplier(), 1.5, 0.001);
-        assertNear("Mob Lv1 Dmg mult", mobLv1.damageMultiplier(), 1.25, 0.001);
+        assertNear("Mob Lv1 HP mult", mobLv1.hpMultiplier(), 1.25, 0.001);
+        assertNear("Mob Lv1 Dmg mult", mobLv1.damageMultiplier(), 1.10, 0.001);
 
         DmzScalingHelpers.ComputedScaling mobLv999 = DmzScalingHelpers.computeVanillaMobScaling(
                 new DmzScalingHelpers.PlayerBasePower(999, 5000.0, 3000.0));
-        assertNear("Mob Lv999 HP capped at 6.0x", mobLv999.hpMultiplier(), 6.0, 0.001);
-        assertNear("Mob Lv999 Dmg capped at 3.5x", mobLv999.damageMultiplier(), 3.5, 0.001);
+        assertNear("Mob Lv999 HP capped at 4.0x on Normal", mobLv999.hpMultiplier(), 4.0, 0.001);
+        assertNear("Mob Lv999 Dmg capped at 2.5x on Normal", mobLv999.damageMultiplier(), 2.5, 0.001);
 
         DmzScalingHelpers.ComputedScaling wardenLate = DmzScalingHelpers.computeVanillaMinibossScaling(
-                500.0, new DmzScalingHelpers.PlayerBasePower(500, 1800.0, 500.0));
+                500.0, new DmzScalingHelpers.PlayerBasePower(500, 1800.0, 500.0), false);
         assertNear("Warden late HP = 20x", wardenLate.hpMultiplier(), 20.0, 0.001);
 
         DmzScalingHelpers.ComputedScaling dragonGodKi = DmzScalingHelpers.computeVanillaBossScaling(
-                200.0, new DmzScalingHelpers.PlayerBasePower(2000, 5000.0, 5000.0), false);
-        assertNear("Dragon GodKi HP capped at 250x without Overhaul", dragonGodKi.hpMultiplier(), 250.0, 0.001);
-        assertNear("Dragon GodKi Dmg capped at 25x without Overhaul", dragonGodKi.damageMultiplier(), 25.0, 0.001);
+                200.0, new DmzScalingHelpers.PlayerBasePower(2000, 5000.0, 10000.0), false);
+        assertNear("Dragon GodKi HP capped at 1500x in standard mode", dragonGodKi.hpMultiplier(), 1500.0, 0.001);
+        assertNear("Dragon GodKi Dmg capped at 60x in standard mode", dragonGodKi.damageMultiplier(), 60.0, 0.001);
 
-        // 7b. DMZ: OVERHAUL (dmzrevamp) Compatibility — SPD Fix, Power Release Normalization, Uncapped HP/DMG
+        // 7b. DMZ: OVERHAUL (dmzrevamp), Sparking (dmzsparking) & Ultra (dmzultra) Compatibility
         assertTrue("Pet protection enabled by default", DmzScalingConfig.isSkipTamedAndOwnedEntities());
         assertTrue("Auto-detect DMZ Overhaul enabled by default", DmzScalingConfig.isAutoDetectDmzOverhaul());
         assertTrue("Uncapped boss scaling with Overhaul enabled by default", DmzScalingConfig.isUncappedBossScalingWithOverhaul());
+        assertTrue("Auto-detect DMZ Sparking enabled by default", DmzScalingConfig.isAutoDetectDmzSparking());
+        assertTrue("Uncapped boss scaling with Sparking enabled by default", DmzScalingConfig.isUncappedBossScalingWithSparking());
+        assertTrue("Auto-detect DMZ Ultra enabled by default", DmzScalingConfig.isAutoDetectDmzUltra());
+        assertTrue("Uncapped boss scaling with Ultra enabled by default", DmzScalingConfig.isUncappedBossScalingWithUltra());
         assertTrue("shouldIgnoreStrikeAsSpeed true when revampLoaded", DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(true));
         assertFalse("shouldIgnoreStrikeAsSpeed false when revamp not loaded", DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(false));
         assertTrue("Overhaul uncapped mode active when revampLoaded", DmzScalingHelpers.isEffectiveOverhaulUncappedMode(true));
         assertFalse("Overhaul uncapped mode inactive when revamp not loaded", DmzScalingHelpers.isEffectiveOverhaulUncappedMode(false));
+        assertTrue("Uncapped boss mode active when Sparking loaded", DmzScalingHelpers.isEffectiveUncappedBossMode(false, true, false));
+        assertTrue("Uncapped boss mode active when Ultra loaded", DmzScalingHelpers.isEffectiveUncappedBossMode(false, false, true));
+        assertFalse("Uncapped boss mode inactive when no scaling addon loaded", DmzScalingHelpers.isEffectiveUncappedBossMode(false, false, false));
 
         // Power Release normalization (5% suppressed, 50%, 100%, 150% overcharge, 0% guard, fist base 1.0 guard)
         assertNear("Melee at 5% release (51.0) normalizes back to 1001.0",
@@ -335,13 +350,21 @@ public final class DmzScalingSelfTest {
         assertTrue("Overhaul DMG multiplier remains finite under extreme stats",
                 Double.isFinite(dragonSafetyCap.damageMultiplier()) && dragonSafetyCap.damageMultiplier() <= DmzScalingHelpers.SAFE_MAX_DMG_MULTIPLIER);
 
-        // Normal hostile mobs (Vanilla & Born in Chaos) ALWAYS obey maxHpMultiplier / maxDamageMultiplier caps even at extreme Overhaul stats
+        // Normal hostile mobs (Vanilla & Born in Chaos) ALWAYS obey hardMaxHpMultiplier / hardMaxDamageMultiplier caps even at extreme stats or You Must DIE
         DmzScalingHelpers.ComputedScaling mobOverhaulExtreme = DmzScalingHelpers.computeVanillaMobScaling(
                 new DmzScalingHelpers.PlayerBasePower(50000, 100000.0, 20000.0, DmzScalingHelpers.DifficultyScale.NORMAL));
-        assertNear("Normal mob HP stays strictly capped at 6.0x even at Overhaul Lv.50000",
-                mobOverhaulExtreme.hpMultiplier(), 6.0, 0.001);
-        assertNear("Normal mob DMG stays strictly capped at 3.5x even at Overhaul Lv.50000",
-                mobOverhaulExtreme.damageMultiplier(), 3.5, 0.001);
+        assertNear("Normal mob HP stays strictly capped at 4.0x on Normal even at Overhaul Lv.50000",
+                mobOverhaulExtreme.hpMultiplier(), 4.0, 0.001);
+        assertNear("Normal mob DMG stays strictly capped at 2.5x on Normal even at Overhaul Lv.50000",
+                mobOverhaulExtreme.damageMultiplier(), 2.5, 0.001);
+
+        DmzScalingHelpers.DifficultyScale ymdDiff = new DmzScalingHelpers.DifficultyScale(true, "You Must DIE", 8.0, 5.0);
+        DmzScalingHelpers.ComputedScaling mobYmdExtreme = DmzScalingHelpers.computeVanillaMobScaling(
+                new DmzScalingHelpers.PlayerBasePower(50000, 100000.0, 20000.0, ymdDiff));
+        assertNear("Normal mob HP on You Must DIE (8x) is hard-capped at 6.0x (120 HP zombie, NEVER 960 HP!)",
+                mobYmdExtreme.hpMultiplier(), 6.0, 0.001);
+        assertNear("Normal mob DMG on You Must DIE (5x) is hard-capped at 3.5x",
+                mobYmdExtreme.damageMultiplier(), 3.5, 0.001);
 
         // 8. Two-Stage Damage Scaling (Pre-DEF @ HIGHEST + Post-DEF Soft Cap @ HIGH) & Expanded Modded DoT Cap
         float rawHit = 15.0f;
@@ -521,12 +544,14 @@ public final class DmzScalingSelfTest {
         assertNear("You Must DIE Dragon scales HP by 8.0x", dYmd.hpMultiplier(), dNorm.hpMultiplier() * 8.0, 0.01);
         assertNear("You Must DIE Dragon scales DMG by 5.0x", dYmd.damageMultiplier(), dNorm.damageMultiplier() * 5.0, 0.01);
 
-        // Normal mob difficulty scaling (Easy stays >= 1.0x, Hard = 2.0x)
+        // Normal mob difficulty scaling (dampened 0.25x weight + hard-capped; Easy stays >= 1.0x, Hard = 1.25x, YMD Lv.200 <= 6.0x)
         DmzScalingHelpers.ComputedScaling mobNorm = DmzScalingHelpers.computeVanillaMobScaling(pNormal);
         DmzScalingHelpers.ComputedScaling mobHard = DmzScalingHelpers.computeVanillaMobScaling(pHard);
+        DmzScalingHelpers.ComputedScaling mobYmdLv200 = DmzScalingHelpers.computeVanillaMobScaling(pYmd);
         DmzScalingHelpers.ComputedScaling mobEasyLv1 = DmzScalingHelpers.computeVanillaMobScaling(
                 new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, diffEasy));
-        assertNear("Hard Mob HP is 2.0x Normal Mob HP", mobHard.hpMultiplier(), mobNorm.hpMultiplier() * 2.0, 0.01);
+        assertNear("Hard Mob HP uses dampened 1.25x of Normal Mob HP", mobHard.hpMultiplier(), mobNorm.hpMultiplier() * 1.25, 0.01);
+        assertNear("You Must DIE Lv.200 Mob HP is capped at 6.0x (120 HP zombie)", mobYmdLv200.hpMultiplier(), 6.0, 0.01);
         assertTrue("Easy Lv1 Mob DMG never drops below 1.0x vanilla", mobEasyLv1.damageMultiplier() >= 1.0);
 
         // Party aggregation preserves hardest chosen difficulty in STRONGEST mode

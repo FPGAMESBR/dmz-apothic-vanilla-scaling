@@ -28,6 +28,8 @@ public final class DmzScalingHelpers {
 
     public static final String TWILIGHT_FOREST_DIM = "twilightforest:twilight_forest";
     public static final String DMZ_OVERHAUL_MOD_ID = "dmzrevamp";
+    public static final String DMZ_SPARKING_MOD_ID = "dmzsparking";
+    public static final String DMZ_ULTRA_MOD_ID = "dmzultra";
     /** Internal float-overflow safety ceiling (1 billion HP) when Overhaul uncapped mode is active. */
     public static final double SAFE_MAX_ENTITY_HP = 1_000_000_000.0;
     /** Internal float-overflow safety ceiling for uncapped Overhaul damage multiplier (Stage 2 soft cap still applies). */
@@ -123,6 +125,8 @@ public final class DmzScalingHelpers {
             double normalizedStrike,
             double normalizedKi,
             boolean overhaulDetected,
+            boolean sparkingDetected,
+            boolean ultraDetected,
             boolean ignoreStrikeAsSpeed,
             boolean uncappedOverhaulMode,
             PlayerDataState dataState,
@@ -145,10 +149,40 @@ public final class DmzScalingHelpers {
                     normalizedStrike,
                     normalizedKi,
                     overhaulDetected,
+                    false,
+                    false,
                     ignoreStrikeAsSpeed,
                     uncappedOverhaulMode,
                     PlayerDataState.LOADED,
                     DifficultyBreakdown.UNSELECTED
+            );
+        }
+
+        public PlayerPowerDiagnostics(
+                PlayerBasePower power,
+                int powerReleasePercent,
+                double normalizedMelee,
+                double normalizedStrike,
+                double normalizedKi,
+                boolean overhaulDetected,
+                boolean ignoreStrikeAsSpeed,
+                boolean uncappedOverhaulMode,
+                PlayerDataState dataState,
+                DifficultyBreakdown difficultyBreakdown
+        ) {
+            this(
+                    power,
+                    powerReleasePercent,
+                    normalizedMelee,
+                    normalizedStrike,
+                    normalizedKi,
+                    overhaulDetected,
+                    false,
+                    false,
+                    ignoreStrikeAsSpeed,
+                    uncappedOverhaulMode,
+                    dataState,
+                    difficultyBreakdown
             );
         }
 
@@ -162,6 +196,8 @@ public final class DmzScalingHelpers {
 
         public static PlayerPowerDiagnostics defaultDiagnostics() {
             boolean overhaul = isDmzRevampLoaded();
+            boolean sparking = isDmzSparkingLoaded();
+            boolean ultra = isDmzUltraLoaded();
             return new PlayerPowerDiagnostics(
                     PlayerBasePower.VANILLA_DEFAULT,
                     100,
@@ -169,8 +205,10 @@ public final class DmzScalingHelpers {
                     0.0,
                     0.0,
                     overhaul,
+                    sparking,
+                    ultra,
                     shouldIgnoreStrikeAsSpeed(overhaul),
-                    isEffectiveOverhaulUncappedMode(overhaul),
+                    isEffectiveUncappedBossMode(overhaul, sparking, ultra),
                     PlayerDataState.NOT_CREATED,
                     DifficultyBreakdown.UNSELECTED
             );
@@ -466,7 +504,7 @@ public final class DmzScalingHelpers {
         }
         String ns = entityId.substring(0, colon).toLowerCase(Locale.ROOT);
         if (allowedNamespaces == null || allowedNamespaces.isEmpty()) {
-            return "dragonminez".equals(ns) || "dmzultra".equals(ns) || "dmzrevamp".equals(ns);
+            return "dragonminez".equals(ns) || "dmzsparking".equals(ns) || "dmzultra".equals(ns) || "dmzrevamp".equals(ns);
         }
         return allowedNamespaces.contains(ns);
     }
@@ -642,9 +680,21 @@ public final class DmzScalingHelpers {
     // -------------------------------------------------------------------------
 
     public static boolean isDmzRevampLoaded() {
+        return isModLoadedSafe(DMZ_OVERHAUL_MOD_ID);
+    }
+
+    public static boolean isDmzSparkingLoaded() {
+        return isModLoadedSafe(DMZ_SPARKING_MOD_ID);
+    }
+
+    public static boolean isDmzUltraLoaded() {
+        return isModLoadedSafe(DMZ_ULTRA_MOD_ID);
+    }
+
+    private static boolean isModLoadedSafe(String modId) {
         try {
             ModList list = ModList.get();
-            return list != null && list.isLoaded(DMZ_OVERHAUL_MOD_ID);
+            return list != null && list.isLoaded(modId);
         } catch (Throwable ignored) {
             return false;
         }
@@ -658,6 +708,24 @@ public final class DmzScalingHelpers {
         return revampLoaded
                 && DmzScalingConfig.isAutoDetectDmzOverhaul()
                 && DmzScalingConfig.isUncappedBossScalingWithOverhaul();
+    }
+
+    public static boolean isEffectiveUncappedBossMode(boolean revampLoaded, boolean sparkingLoaded, boolean ultraLoaded) {
+        if (isEffectiveOverhaulUncappedMode(revampLoaded)) {
+            return true;
+        }
+        if (sparkingLoaded
+                && DmzScalingConfig.isAutoDetectDmzSparking()
+                && DmzScalingConfig.isUncappedBossScalingWithSparking()) {
+            return true;
+        }
+        return ultraLoaded
+                && DmzScalingConfig.isAutoDetectDmzUltra()
+                && DmzScalingConfig.isUncappedBossScalingWithUltra();
+    }
+
+    public static boolean isEffectiveUncappedBossMode() {
+        return isEffectiveUncappedBossMode(isDmzRevampLoaded(), isDmzSparkingLoaded(), isDmzUltraLoaded());
     }
 
     /**
@@ -936,30 +1004,35 @@ public final class DmzScalingHelpers {
         int lvl = Math.max(1, power.dmzLevel());
         double baseHp = DmzScalingConfig.getMobBaseHpMult();
         double maxHp = Math.max(baseHp, DmzScalingConfig.getMobMaxHpMult());
+        double hardMaxHp = Math.max(maxHp, DmzScalingConfig.getMobHardMaxHpMult());
         double hpMult = clamp(baseHp + (lvl - 1) * DmzScalingConfig.getMobHpPerLevel(), baseHp, maxHp);
 
         double baseDmg = DmzScalingConfig.getMobBaseDmgMult();
         double maxDmg = Math.max(baseDmg, DmzScalingConfig.getMobMaxDmgMult());
+        double hardMaxDmg = Math.max(maxDmg, DmzScalingConfig.getMobHardMaxDmgMult());
         double dmgMult = clamp(baseDmg + (lvl - 1) * DmzScalingConfig.getMobDmgPerLevel(), baseDmg, maxDmg);
 
         DifficultyScale diff = power.safeDifficulty();
         if (DmzScalingConfig.isEnableDifficultyScaling()
                 && DmzScalingConfig.isDifficultyAffectsNormalMobs()
                 && diff.chosen()) {
-            double dHp = sanitizePositive(diff.hpMultiplier(), 1.0);
-            double dDmg = sanitizePositive(diff.damageMultiplier(), 1.0);
-            hpMult = clamp(hpMult * dHp, 1.0, Math.max(1.0, maxHp * Math.max(1.0, dHp)));
-            dmgMult = clamp(dmgMult * dDmg, 1.0, Math.max(1.0, maxDmg * Math.max(1.0, dDmg)));
+            double mobDiffWeight = clamp(DmzScalingConfig.getMobDifficultyScaleFactor(), 0.0, 1.0);
+            double rawDiffHp = sanitizePositive(diff.hpMultiplier(), 1.0);
+            double rawDiffDmg = sanitizePositive(diff.damageMultiplier(), 1.0);
+            double dHp = Math.max(0.5, 1.0 + (rawDiffHp - 1.0) * mobDiffWeight);
+            double dDmg = Math.max(0.5, 1.0 + (rawDiffDmg - 1.0) * mobDiffWeight);
+            hpMult = clamp(hpMult * dHp, 1.0, hardMaxHp);
+            dmgMult = clamp(dmgMult * dDmg, 1.0, hardMaxDmg);
         }
 
-        double armorProgress = clamp((lvl - 1) / 250.0, 0.0, 1.0);
+        double armorProgress = clamp((lvl - 1) / 350.0, 0.0, 1.0);
         double bonusArmor = DmzScalingConfig.getMobMaxBonusArmor() * armorProgress;
 
         return new ComputedScaling(ScalingTier.VANILLA_MOB, hpMult, dmgMult, bonusArmor, 0.0);
     }
 
     public static ComputedScaling computeVanillaMinibossScaling(double vanillaBaseHp, PlayerBasePower power) {
-        return computeVanillaMinibossScaling(vanillaBaseHp, power, isEffectiveOverhaulUncappedMode(isDmzRevampLoaded()));
+        return computeVanillaMinibossScaling(vanillaBaseHp, power, isEffectiveUncappedBossMode());
     }
 
     public static ComputedScaling computeVanillaMinibossScaling(
@@ -984,7 +1057,7 @@ public final class DmzScalingHelpers {
                 ? Math.max(minDmg, SAFE_MAX_DMG_MULTIPLIER)
                 : Math.max(minDmg, DmzScalingConfig.getMinibossMaxDmgMult());
         double hpRatio = Math.max(1.0, power.baseMaxHp() / 20.0);
-        double dmgMult = clamp(minDmg + (Math.sqrt(hpRatio) - 1.0) * 1.15, minDmg, maxDmg);
+        double dmgMult = clamp(minDmg + (Math.pow(hpRatio, 0.58) - 1.0) * 1.15, minDmg, maxDmg);
 
         DifficultyScale diff = power.safeDifficulty();
         if (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) {
@@ -1010,7 +1083,7 @@ public final class DmzScalingHelpers {
     }
 
     public static ComputedScaling computeVanillaBossScaling(double vanillaBaseHp, PlayerBasePower power) {
-        return computeVanillaBossScaling(vanillaBaseHp, power, isEffectiveOverhaulUncappedMode(isDmzRevampLoaded()));
+        return computeVanillaBossScaling(vanillaBaseHp, power, isEffectiveUncappedBossMode());
     }
 
     public static ComputedScaling computeVanillaBossScaling(
@@ -1035,7 +1108,7 @@ public final class DmzScalingHelpers {
                 ? Math.max(minDmg, SAFE_MAX_DMG_MULTIPLIER)
                 : Math.max(minDmg, DmzScalingConfig.getBossMaxDmgMult());
         double hpRatio = Math.max(1.0, power.baseMaxHp() / 20.0);
-        double dmgMult = clamp(minDmg + (Math.pow(hpRatio, 0.62) - 1.0) * 1.35, minDmg, maxDmg);
+        double dmgMult = clamp(minDmg + (Math.pow(hpRatio, 0.70) - 1.0) * 1.35, minDmg, maxDmg);
 
         DifficultyScale diff = power.safeDifficulty();
         if (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) {
