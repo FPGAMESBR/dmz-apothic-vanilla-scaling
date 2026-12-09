@@ -107,7 +107,7 @@ public final class DmzScalingCommands {
         }
 
         String header = String.format(
-                "§5=== [DMZ Apothic & Vanilla Scaling v1.2.1] ===\n"
+                "§5=== [DMZ Apothic & Vanilla Scaling v1.3.0] ===\n"
                         + "§7DMZ Addons: %s\n"
                         + "§7Player Data State: %s\n"
                         + "§7DMZ / Overhaul Story: %s\n"
