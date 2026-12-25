@@ -5,6 +5,8 @@ import com.dmzscaling.config.DmzScalingClientConfig;
 import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.config.PresetManager;
 import com.dmzscaling.mixin.DmzScalingMixinPlugin;
+import com.dmzscaling.rewards.DamageContributionTracker;
+import com.dmzscaling.rewards.TpRewardManager;
 import com.dmzscaling.scaling.DefCalibrationMath;
 import com.dmzscaling.scaling.EntityClassifier;
 import com.dmzscaling.scaling.EntityProfile;
@@ -851,6 +853,65 @@ public final class DmzScalingSelfTest {
 
         fkReloaded.resetPlayer(playerA, "all");
         assertFalse("resetPlayer clears playerA unlocks", fkReloaded.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
+
+        // === v2.0 Task 5: Anti-Carry Damage Contribution Tracker & DMZ TP Rewards (Review Focus #5) ===
+        DamageContributionTracker tracker = new DamageContributionTracker();
+        java.util.UUID bossOverkill = java.util.UUID.randomUUID();
+        tracker.recordDamage(bossOverkill, playerA, 179_000.0, 180_000.0);
+        // Review Focus #5: Endgame late-arriver hits for 500,000 when only 1,000 HP remains!
+        tracker.recordDamage(bossOverkill, playerB, 500_000.0, 1_000.0);
+        List<DamageContributionTracker.PlayerContribution> okContribs =
+                tracker.evaluateContributions(bossOverkill, 180_000.0, 0.15, 0.05);
+        assertTrue("Overkill clamping preserves playerA as rank #1",
+                okContribs.size() == 2 && okContribs.get(0).playerId().equals(playerA) && okContribs.get(0).qualified());
+        assertNear("Overkill clamping caps playerB to 1000 dmg (not 500K)", okContribs.get(1).damageDealt(), 1_000.0, 0.01);
+        assertFalse("Late overkill striker (0.56%) does NOT qualify for anti-carry unlock/TP", okContribs.get(1).qualified());
+
+        // Duo carry test: veteran deals 179,500, leech deals 500 -> leech unqualified
+        java.util.UUID bossCarry = java.util.UUID.randomUUID();
+        tracker.recordDamage(bossCarry, playerA, 179_500.0, 180_000.0);
+        tracker.recordDamage(bossCarry, playerB, 500.0, 500.0);
+        List<DamageContributionTracker.PlayerContribution> carryContribs =
+                tracker.evaluateContributions(bossCarry, 180_000.0, 0.15, 0.05);
+        assertTrue("Veteran qualifies in duo", carryContribs.get(0).qualified());
+        assertFalse("Level 1 leech (0.28%) fails anti-carry 15% gate", carryContribs.get(1).qualified());
+
+        // Legit 4-player party (25% each >= 15%) -> all 4 qualify
+        java.util.UUID bossRaid4 = java.util.UUID.randomUUID();
+        for (int i = 0; i < 4; i++) {
+            tracker.recordDamage(bossRaid4, java.util.UUID.randomUUID(), 45_000.0, 180_000.0);
+        }
+        List<DamageContributionTracker.PlayerContribution> raid4 = tracker.evaluateContributions(bossRaid4, 180_000.0, 0.15, 0.05);
+        assertTrue("All 4 legit fighters (25% each) qualify",
+                raid4.size() == 4 && raid4.stream().allMatch(DamageContributionTracker.PlayerContribution::qualified));
+
+        // 6-player raid scales required share to max(0.05, 0.60/6) = 0.10
+        java.util.UUID bossRaid6 = java.util.UUID.randomUUID();
+        java.util.UUID lowLeech = java.util.UUID.randomUUID();
+        for (int i = 0; i < 5; i++) {
+            tracker.recordDamage(bossRaid6, java.util.UUID.randomUUID(), 35_000.0, 180_000.0);
+        }
+        tracker.recordDamage(bossRaid6, lowLeech, 5_000.0, 5_000.0);
+        List<DamageContributionTracker.PlayerContribution> raid6 = tracker.evaluateContributions(bossRaid6, 180_000.0, 0.15, 0.05);
+        assertNear("6-player raid threshold adjusts to 10%", raid6.get(0).requiredPercent(), 0.10, 0.001);
+        assertFalse("2.7% leech in 6-player raid still fails 10% threshold",
+                raid6.stream().filter(c -> c.playerId().equals(lowLeech)).findFirst().orElseThrow().qualified());
+
+        // Non-combat kill (no recorded damage) produces empty contributions -> 0 TP
+        assertTrue("Non-combat void kill has 0 contributors",
+                tracker.evaluateContributions(java.util.UUID.randomUUID(), 180_000.0, 0.15, 0.05).isEmpty());
+
+        // TP reward curve, First-Kill 2.0x bonus & anti-farm diminishing returns
+        double rawTpBoss = TpRewardManager.computeBaseRawTp(DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 180_000.0, 1.0);
+        double rawTpMini = TpRewardManager.computeBaseRawTp(DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS, 15_000.0, 1.0);
+        assertTrue("Boss raw TP > Mini-Boss raw TP > 0", rawTpBoss > rawTpMini && rawTpMini > 0.0);
+        assertNear("Anti-farm 0 recent kills = 1.0x", TpRewardManager.computeAntiFarmFactor(0), 1.0, 0.001);
+        assertNear("Anti-farm 1 recent kill = 0.5x", TpRewardManager.computeAntiFarmFactor(1), 0.50, 0.001);
+        assertNear("Anti-farm 2 recent kills = 0.25x", TpRewardManager.computeAntiFarmFactor(2), 0.25, 0.001);
+        assertNear("Anti-farm 3+ recent kills = 0.10x floor", TpRewardManager.computeAntiFarmFactor(5), 0.10, 0.001);
+        int tpNormal = TpRewardManager.computePlayerFinalTp(rawTpBoss, 1.0, false, 2.0, 1.0, raw -> raw);
+        int tpFirstKill = TpRewardManager.computePlayerFinalTp(rawTpBoss, 1.0, true, 2.0, 1.0, raw -> raw);
+        assertNear("First-Kill TP bonus is 2.0x normal TP", tpFirstKill, tpNormal * 2.0, 2.0);
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
