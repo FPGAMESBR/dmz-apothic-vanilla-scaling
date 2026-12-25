@@ -2,6 +2,7 @@ package com.dmzscaling;
 
 import com.dmzscaling.client.DmzScalingClientEvents;
 import com.dmzscaling.combat.BossCombatManager;
+import com.dmzscaling.commands.DmzScalingCommands;
 import com.dmzscaling.config.DmzScalingClientConfig;
 import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.network.BossNotifyS2C;

@@ -461,7 +461,7 @@ def verify_mixins_and_jsons(jar_path, bosses):
         assert "com/dmzscaling/mixin/FlyToggleC2SMixin.class" in names
         assert "com/dmzscaling/mixin/ConfigMenuScreenMixin.class" in names
         assert "com/dmzscaling/mixin/SparkingConfigPageMixin.class" in names
-        assert "com/dmzscaling/DmzScalingCommands.class" in names
+        assert "com/dmzscaling/commands/DmzScalingCommands.class" in names
         for fn in bosses:
             arc = f"data/apotheosis/bosses/dmz_extra/{fn}"
             assert arc in names, f"Missing {arc} in JAR!"

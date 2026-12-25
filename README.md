@@ -1,30 +1,39 @@
-# DMZ Apothic & Vanilla Scaling (`dmzscaling`) — v1.3.0
+# DMZ Apothic & Vanilla Scaling (`dmzscaling`) — v2.0.0
 
 **CurseForge:** https://www.curseforge.com/minecraft/mc-mods/dmz-apothic-vanilla-scaling
 
-Dynamic **DragonMine Z** (`1.20.1` Forge) scaling for vanilla & modded mobs, mini-bosses, and bosses based on player BASE power and Story / Ultra Difficulty — works standalone with only DragonMine Z, with optional automatic support for **Apotheosis**, **DMZ: OVERHAUL**, **DMZ: Sparking**, **DMZ: Ultra**, and popular boss/mob mods:
+Complete **DragonMine Z** (`1.20.1` Forge) World Progression, Boss Combat Overhaul & Ecosystem Scaling mod. Runs standalone with only DragonMine Z, with zero-dependency automatic support for **Apotheosis**, **DMZ: OVERHAUL (`dmzrevamp`)**, **DMZ: Sparking (`dmzsparking`)**, **DMZ: Ultra (`dmzultra`)**, **Dragon Block Noea (`noeabosses`)**, and popular boss/mob mods.
 
-1. **Automatic Addon Compatibility (`[DmzOverhaulCompat]` & `[DmzSparkingAndUltraCompat]`)**:
-   - **DragonMine Z: OVERHAUL (`dmzrevamp`):** Auto-detects `dmzrevamp` at runtime, ignores `StatsData.getStrikeDamageNoForms()` (repurposed into Speed/`SPD` by Overhaul) so high Speed never inflates boss HP, enables uncapped Boss/Mini-Boss scaling (`uncappedBossScalingWithOverhaul = true`), and offers optional Prestige difficulty scaling (`includeOverhaulPrestigeDifficulty`).
-   - **DMZ: Sparking (`dmzsparking`) & DMZ: Ultra (`dmzultra`):** Auto-detects each addon independently, enables uncapped Boss/Mini-Boss scaling (`uncappedBossScalingWithSparking` / `uncappedBossScalingWithUltra`) to match Dragon Ball Super / Godfall endgame sagas while keeping full `Strike` offense support when playing without Overhaul. Includes `dmzsparking` in `allowedBossNamespaces` and blacklists `dmzsparking:training_post` / `dmzsparking:sparking_wave`.
-   - **100% Power Release Normalization & New-World Support:** Reads untransformed DMZ BASE power normalized to 100% Power Release and recognizes newly created characters in brand-new worlds immediately (no relog required).
+## Major v2.0 Highlights
 
-2. **Dual Difficulty Scaling (`[DifficultyScaling]`)**:
-   - Independently reads **DMZ / OVERHAUL Story Difficulty** (`Easy 0.75x/0.5x`, `Normal 1x/1x`, `Hard 2x/1.5x`, `Nightmare 4x/2.5x`, `You Must DIE 8x/5x`) and **DMZ Ultra Beyond Hard** (`Very Hard 2.5x/1.68x`, `Extreme 3.1x/1.875x`, `Legendary 3.8x/2.07x`, `Ultra Instinct 4.6x/2.25x`), plus optional Overhaul Prestige multiplier.
-   - Configurable `dualDifficultyMode`: `HIGHEST` *(default)*, `STACK`, `STORY_ONLY`, or `ULTRA_ONLY` — works even if only one layer is chosen.
+1. **Live `QuestRegistry` Saga-Anchored Boss Progression (`[BossProgression]`):**
+   - Reads loaded DragonMine Z Sagas directly from `QuestRegistry` at runtime — automatically reflecting **Pure DMZ**, **DMZ: OVERHAUL (`dmzrevamp`)** modified HP/DMG values, **DMZ: Sparking**, **DMZ: Ultra**, and custom quest datapacks.
+   - **Ender Dragon** anchors to the start of the Final Core Saga (Buu Saga: ~180K–217K HP Vanilla / ~425K HP Overhaul), **Wither** to the start of the Penultimate Saga (Android Saga: ~59.5K Vanilla / ~137K Overhaul), **Warden** between them, and Vanilla/Modded Mini-Bosses to Early/Mid Saga bands — all scaled by DMZ/Ultra/Overhaul Difficulty & Party.
+   - **Dual Modes:** `SAGA_FIXED` *(default)*, `SAGA_THEN_DYNAMIC` *(fixed Saga stats until First-Kill, dynamic endgame rematch scaling afterward)*, and `LEGACY_DYNAMIC`.
 
-3. **Balanced Normal Mobs & Two-Stage Boss Scaling**:
-   - **Strict Normal Mob Rebalancing (`[VanillaMobScaling]`):** Smooth level curve (`1.25x -> 4.0x` HP, `1.10x -> 2.5x` DMG on Normal), dampened difficulty scaling (`difficultyScaleFactor = 0.25`), and **absolute post-difficulty hard caps** (`hardMaxHpMultiplier = 6.0`, `hardMaxDamageMultiplier = 3.5`) so ambient Zombies/Skeletons never become 900+ HP sponges even on `You Must DIE` or `Ultra Instinct`.
-   - **Stage 1 (`LivingHurtEvent` @ `HIGHEST`) & Stage 2 (`LivingDamageEvent` @ `HIGH`):** Scales attacks before DMZ `DEF`/blocking/parry/evasion, then enforces Post-DEF anti-oneshot soft caps (`28%` Boss / `22%` Mini-Boss) and continuous DoT/breath/beam soft caps (`8%` / `6%`) for vanilla, *Ice & Fire*, *Twilight Forest*, *Alex's Caves*, and *Iron's Spellbooks*.
-   - **Tamed & Owned Pet Protection (`skipTamedAndOwnedEntities = true`):** Hatched/tamed dragons, tamed Tremorzilla, controlled summons, and mounts are never scaled as wild bosses.
+2. **First-Kill DMZ Ki Flight Seal (`[FlightSeal]`):**
+   - Blocks **ONLY** DragonMine Z Ki flight (`"fly"` skill / `FlyToggleC2S`) with safe fall-free descent — **never** blocks Elytra, Flying Nimbus, or modded flight.
+   - **Dimension-wide in `minecraft:the_end`** until first Ender Dragon defeat; **Cylindrical Boss Domain** (`72` blocks horizontal, `±40` blocks vertical so underground Wardens/Guardians never seal surface flyers) around selected non-aerial bosses until first defeat.
+   - Strictly evaluated **per player** on dedicated servers.
 
-4. **Zero-Dependency Optional Mod Presets & Apotheosis Filter**:
-   - **Mod Presets:** Born in Chaos, The Twilight Forest, Ice and Fire: Dragons, Iron's Spellbooks, Alex's Caves, and opt-in L_Ender's Cataclysm (disabled by default with `damage_cap`/`dps_cap` warning).
-   - **Apotheosis Boss & Miniboss Filter (`[ApotheosisBossFilter]`):** Keeps `allowedBossNamespaces` (`dragonminez`, `dmzsparking`, `dmzultra`, `dmzrevamp`) and `preservedBossDimensions` (`twilightforest:twilight_forest`), bundles **26 DragonMine Z invaders** across 6 dimensions, registers `BOSS_SPAWN_RULES` for Namek, Demon Realm & Otherworld, and includes empty-dimension fallback protection.
+3. **Terrain-Safe Vanilla Boss & Mini-Boss Combat Overhaul (`[BossCombatOverhaul]`):**
+   - **Ender Dragon:** 3 phases (`60%` & `25%` HP clamping), End-of-Saga **Void Barrier** attached directly to the Dragon (12s max, zero hardcoded pillar crystals — 100% compatible with *YUNG's Better End Island*, *Stellarity*, *Nullscape*, *True Ending*), fan Dragon Barrage, and telegraphed Void Wing Slam.
+   - **Wither:** Rapid Skull Barrage (charged blue skull in Phase II), anti-kite Shadow Blink / Gravity Pull, and 50% Wither Armor Nova + escorts.
+   - **Warden, Elder Guardian, Ravager, Evoker & Piglin Brute:** Chained Sonic Booms, Seismic Sculk Slam, Abyssal Lunge, Rapid Beam + Whirlpool Surge, Double Fang Ring, and anti-stunlock knockback resistance.
 
-5. **Party Co-op Scaling, Lazy Combat Rescaling & Commands**:
-   - Co-op aggregation (`STRONGEST`, `AVERAGE`, `NEAREST`) with `+35%` HP per extra player (cap `2.5x`), lazy combat rescaling, scaled End Crystal healing & Wither passive regen.
-   - **Commands:** `/dmzscaling status` (shows active DMZ addons, Player Data State, Story & Ultra difficulty layers, normalized BASE power, and live previews), `/dmzscaling bosses`, and `/dmzscaling rescale` *(OP level 2)*.
+4. **Multiplayer Anti-Carry, Boss Contribution Bar & DMZ Training Points (`[TpRewards]`):**
+   - Real **DMZ Training Points (TP)** on scaled Boss & Mini-Boss kills via `StatsData.calculateTPGain(..., TpSource.KILL)`, with `2.0x` First-Kill bonus and anti-farm diminishing returns.
+   - **Anti-Carry Gate:** Overkill-clamped damage contribution tracking (`15%` default, smoothly adjusted to `5%` floor in large raids), Ki/projectile/summon attribution, death/reconnect persistence, `WEAKEST` default co-op mode, and mid-fight co-op join HP-ratio adjustment.
+   - **Boss Contribution & Barrier Meter:** Sleek DMZ-styled overlay right beneath the Boss Health Bar showing live damage, `%`, Anti-Carry threshold tick (Amber → Emerald `✓`), co-op rank, and active Void Barrier HP/timer.
+
+5. **DMZ-Native HUD & Dual Config Menu Integration (`DMZ` + `DMZ: Sparking`):**
+   - Clean animated notifications via DragonMine Z's native `NotificationHUD` adapting to `HudStyle.current()`, with essential visual toggles & OP-filtered Gameplay toggles integrated into both **DMZ's `ConfigMenuScreen`** and **DMZ: Sparking's `DragonMineZPage`** (Gameplay toggles stay completely hidden for non-OP players on multiplayer servers).
+
+6. **Ecosystem Integration (`[DmzNoeaCompat]`, `[ApotheosisBossFilter]`, `[AutoDetectionAndProfiles]`):**
+   - **Dragon Block Noea (`noeabosses`):** Auto-detected with uncapped rematch scaling, `WaifuCompanionEntity` protection, `CloseRangeCombatService` clash harmony, and protected Noea/Space dimensions.
+   - **Universal Auto-Detection & Profiles:** `#forge:bosses` / `#c:bosses` auto-detection, datapack overrides (`data/<ns>/dmzscaling_profiles/*.json`), dimension multipliers, and active Cataclysm `damage_cap` warning.
+   - **Apotheosis 2.0:** Rarity-weighted dynamic invader scaling + 26 core DMZ invaders + 6 conditional `dmz_sparking` invaders (auto-pruned when Sparking is absent).
+   - **Commands:** `/dmzscaling status`, `inspect`, `simulate`, `preset <casual|balanced|hardcore|anime>`, `seal <status|grant|reset>`, `hud <on|off|native|minimal>`, `bosses`, `rescale`, `reload`.
 
 ## Build & Self-Test
 

@@ -5,6 +5,7 @@ import com.dmzscaling.client.DmzHudAdapter;
 import com.dmzscaling.client.DmzScalingClientState;
 import com.dmzscaling.combat.BossCombatState;
 import com.dmzscaling.combat.EnderDragonController;
+import com.dmzscaling.commands.DmzScalingCommands;
 import com.dmzscaling.compat.ApotheosisFilter;
 import com.dmzscaling.compat.ApotheosisInvaderScaler;
 import com.dmzscaling.compat.NoeaCompatBridge;
@@ -1021,6 +1022,16 @@ public final class DmzScalingSelfTest {
                 VanillaScalingEvents.isSevereCataclysmDamageClamp("minecraft:ender_dragon", 5000.0f, 25.0f));
         assertFalse("Uncapped Cataclysm hit (pre 5000 -> post 4200) does not trigger warning",
                 VanillaScalingEvents.isSevereCataclysmDamageClamp("cataclysm:ignis", 5000.0f, 4200.0f));
+
+        // === v2.0 Task 10: v2.0 Commands Simulation Preview ===
+        String simDragon = DmzScalingCommands.formatSimulationPreview(
+                "minecraft:ender_dragon", 200.0, 10.0, pNormal, pureFallback, "minecraft:the_end", false);
+        assertTrue("Simulation preview contains Ender Dragon HP & Saga Band",
+                simDragon.contains("minecraft:ender_dragon") && simDragon.contains("Final Saga") && simDragon.contains("180K"));
+        String simWither = DmzScalingCommands.formatSimulationPreview(
+                "minecraft:wither", 300.0, 8.0, pNormal, pureFallback, "minecraft:overworld", false);
+        assertTrue("Simulation preview contains Wither Penultimate Saga",
+                simWither.contains("minecraft:wither") && simWither.contains("Penultimate Saga"));
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
