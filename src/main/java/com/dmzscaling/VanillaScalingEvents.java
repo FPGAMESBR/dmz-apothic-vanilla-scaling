@@ -1,5 +1,6 @@
 package com.dmzscaling;
 
+import com.dmzscaling.config.DmzScalingConfig;
 import com.dragonminez.common.quest.Difficulty;
 import com.dragonminez.common.quest.PlayerQuestData;
 import com.dragonminez.common.stats.StatsCapability;

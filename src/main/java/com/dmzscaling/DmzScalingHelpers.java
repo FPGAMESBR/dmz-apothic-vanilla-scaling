@@ -1,5 +1,6 @@
 package com.dmzscaling;
 
+import com.dmzscaling.config.DmzScalingConfig;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

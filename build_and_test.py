@@ -7,7 +7,7 @@ import zipfile
 
 PROJ = os.path.dirname(os.path.abspath(__file__))
 CNW = 0x08000000 if os.name == "nt" else 0
-MOD_VERSION = "1.3.0"
+MOD_VERSION = "2.0.0"
 
 
 def resolve_jdk_tool(name: str) -> str:
@@ -57,7 +57,7 @@ MODS_DIR = os.environ.get(
 )
 JAR_APOTH = find_mod_jar(MODS_DIR, "Apotheosis-*.jar", "APOTHEOSIS_JAR")
 JAR_PLACEBO = find_mod_jar(MODS_DIR, "Placebo-*.jar", "PLACEBO_JAR")
-JAR_DMZ = find_mod_jar(MODS_DIR, "dragonminez-*.jar", "DRAGONMINEZ_JAR")
+JAR_DMZ = find_mod_jar(MODS_DIR, "dragonminez-[0-9]*.jar", "DRAGONMINEZ_JAR")
 
 
 def make_boss_json(
@@ -407,6 +407,9 @@ def verify_mixins_and_jsons(jar_path, bosses):
     )
     with zipfile.ZipFile(jar_path) as zf:
         names = set(zf.namelist())
+        assert "logo.png" in names, "Missing logo.png at JAR root!"
+        mods_toml = zf.read("META-INF/mods.toml").decode("utf-8")
+        assert 'logoFile="logo.png"' in mods_toml, "Missing logoFile=\"logo.png\" in META-INF/mods.toml!"
         assert "com/dmzscaling/mixin/DmzScalingMixinPlugin.class" in names
         assert "com/dmzscaling/mixin/BossRegistryMixin.class" in names
         assert "com/dmzscaling/mixin/BossEventsMixin.class" in names
@@ -427,10 +430,14 @@ def run_tests(cp, jar_path):
     shutil.rmtree(test_out, ignore_errors=True)
     os.makedirs(test_out, exist_ok=True)
     test_cp = [jar_path] + cp
-    test_src = os.path.join(PROJ, "src", "test", "java", "com", "dmzscaling", "DmzScalingSelfTest.java")
-    print("[4/4] Compiling & running unit tests...")
+    test_srcs = []
+    for root, _, files in os.walk(os.path.join(PROJ, "src", "test", "java")):
+        for f in sorted(files):
+            if f.endswith(".java"):
+                test_srcs.append(os.path.join(root, f))
+    print(f"[4/4] Compiling & running unit tests ({len(test_srcs)} source file(s))...")
     r1 = subprocess.run(
-        [JAVAC, "--release", "17", "-proc:none", "-cp", os.pathsep.join(test_cp), "-d", test_out, test_src],
+        [JAVAC, "--release", "17", "-proc:none", "-cp", os.pathsep.join(test_cp), "-d", test_out] + test_srcs,
         capture_output=True, text=True, creationflags=CNW,
     )
     if r1.returncode != 0:

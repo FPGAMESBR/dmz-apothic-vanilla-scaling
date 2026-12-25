@@ -1,5 +1,6 @@
 package com.dmzscaling;
 
+import com.dmzscaling.config.DmzScalingConfig;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;

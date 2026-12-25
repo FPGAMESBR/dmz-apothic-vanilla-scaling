@@ -1,5 +1,8 @@
 package com.dmzscaling;
 
+import com.dmzscaling.config.DmzScalingClientConfig;
+import com.dmzscaling.config.DmzScalingConfig;
+import com.dmzscaling.config.PresetManager;
 import com.dmzscaling.mixin.DmzScalingMixinPlugin;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
@@ -559,6 +562,41 @@ public final class DmzScalingSelfTest {
                 List.of(pUnselected, pYmd), "STRONGEST");
         assertTrue("STRONGEST party picks chosen You Must DIE difficulty over unselected",
                 partyDiff.safeDifficulty().chosen() && "You Must DIE".equals(partyDiff.safeDifficulty().label()));
+
+        // === v2.0 Task 1: Modular Config, Client Config & Presets (Review Focus #1) ===
+        assertTrue("Empty progressionMode normalizes to SAGA_FIXED",
+                "SAGA_FIXED".equals(DmzScalingConfig.normalizeProgressionMode("")));
+        assertTrue("Lowercase saga_then_dynamic normalizes",
+                "SAGA_THEN_DYNAMIC".equals(DmzScalingConfig.normalizeProgressionMode("saga_then_dynamic")));
+        assertTrue("Invalid progressionMode falls back to SAGA_FIXED",
+                "SAGA_FIXED".equals(DmzScalingConfig.normalizeProgressionMode("INVALID")));
+        assertTrue("Invalid partyScalingMode falls back to WEAKEST",
+                "WEAKEST".equals(DmzScalingConfig.normalizePartyScalingMode("UNKNOWN")));
+        assertTrue("Lowercase strongest normalizes",
+                "STRONGEST".equals(DmzScalingConfig.normalizePartyScalingMode("strongest")));
+        assertTrue("FULL_INSTALLED_CHAIN normalizes",
+                "FULL_INSTALLED_CHAIN".equals(DmzScalingConfig.normalizeSagaAnchorScope("FULL_INSTALLED_CHAIN")));
+        assertTrue("Invalid sagaAnchorScope falls back to CORE_DMZ_CHAIN",
+                "CORE_DMZ_CHAIN".equals(DmzScalingConfig.normalizeSagaAnchorScope("bad")));
+        assertTrue("Lowercase world firstKillScope normalizes",
+                "WORLD".equals(DmzScalingConfig.normalizeFirstKillScope("world")));
+        assertTrue("Null firstKillScope falls back to PER_PLAYER",
+                "PER_PLAYER".equals(DmzScalingConfig.normalizeFirstKillScope(null)));
+        assertTrue("Negative min contribution ratio clamps safely",
+                DmzScalingConfig.clampRatio(-0.5, 0.15) == 0.0);
+        assertTrue("Allowed boss namespaces includes noeabosses and dmzsparking",
+                DmzScalingConfig.DEFAULT_ALLOWED_BOSS_NAMESPACES.contains("noeabosses")
+                        && DmzScalingConfig.DEFAULT_ALLOWED_BOSS_NAMESPACES.contains("dmzsparking"));
+        assertTrue("Invalid client HUD mode normalizes to DMZ_NATIVE",
+                "DMZ_NATIVE".equals(DmzScalingClientConfig.normalizeHudDisplayMode("invalid_hud")));
+        assertTrue("MINIMAL_ACTIONBAR client HUD mode normalizes",
+                "MINIMAL_ACTIONBAR".equals(DmzScalingClientConfig.normalizeHudDisplayMode("minimal_actionbar")));
+        assertTrue("Preset parse anime succeeds",
+                PresetManager.parse("anime").orElse(null) == PresetManager.Preset.ANIME);
+        assertNear("Casual preset sagaMultiplier == 0.65",
+                PresetManager.valuesFor(PresetManager.Preset.CASUAL).sagaMultiplier(), 0.65, 0.001);
+        assertTrue("Hardcore preset uses SAGA_THEN_DYNAMIC",
+                "SAGA_THEN_DYNAMIC".equals(PresetManager.valuesFor(PresetManager.Preset.HARDCORE).progressionMode()));
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

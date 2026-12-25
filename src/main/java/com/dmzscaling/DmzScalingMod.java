@@ -1,5 +1,6 @@
 package com.dmzscaling;
 
+import com.dmzscaling.config.DmzScalingConfig;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.ModLoadingContext;

@@ -1,6 +1,6 @@
 package com.dmzscaling.mixin;
 
-import com.dmzscaling.DmzScalingConfig;
+import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.DmzScalingHelpers;
 import com.dmzscaling.DmzScalingMod;
 import com.google.gson.JsonElement;
