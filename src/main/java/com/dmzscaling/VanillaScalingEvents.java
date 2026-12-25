@@ -185,8 +185,8 @@ public final class VanillaScalingEvents {
         if (!(raw instanceof LivingEntity living) || raw instanceof Player) {
             return;
         }
-        if (EntityClassifier.isTamedOwnedOrCompanion(living)) {
-            TRACKED_BOSSES.remove(living.m_20148_());
+        if (EntityClassifier.isTamedOwnedOrCompanion(living) || EntityClassifier.isDeadOrSkeletalCorpse(living)) {
+            stripScalingFromCorpseOrPet(living);
             return;
         }
 
@@ -200,6 +200,7 @@ public final class VanillaScalingEvents {
                         level, living, idStr, DmzScalingConfig.getBossScanRange(), DmzScalingConfig.getPartyScanRange(), true);
                 if (ctx.foundLoadedPlayer()) {
                     ApotheosisInvaderScaler.scaleApotheosisInvader(living, ctx.aggregatedPower(), DmzScalingHelpers.isEffectiveUncappedBossMode());
+                    DmzStatsBridge.refreshEntityBattlePower(living);
                 }
             }
             return;
@@ -264,8 +265,8 @@ public final class VanillaScalingEvents {
             DmzScalingHelpers.ScalingTier tier,
             boolean forceAnnounce
     ) {
-        if (EntityClassifier.isTamedOwnedOrCompanion(living)) {
-            TRACKED_BOSSES.remove(living.m_20148_());
+        if (EntityClassifier.isTamedOwnedOrCompanion(living) || EntityClassifier.isDeadOrSkeletalCorpse(living)) {
+            stripScalingFromCorpseOrPet(living);
             return false;
         }
         ResourceLocation key = EntityType.m_20613_(living.m_6095_());
@@ -379,10 +380,37 @@ public final class VanillaScalingEvents {
         pdata.m_128405_(TAG_PARTY_SIZE, Math.max(1, party.effectivePartyCount()));
         pdata.m_128359_(TAG_DIFFICULTY_LABEL, (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) ? diff.label() : "");
 
+        // Refresh DMZ / DMZ: OVERHAUL Battle Power cache immediately so F4 Ki Sense sees scaled stats
+        DmzStatsBridge.refreshEntityBattlePower(living);
+
         if (forceAnnounce && party.foundLoadedPlayer()) {
             maybeAnnounceBoss(level, living, pdata, true);
         }
         return party.foundLoadedPlayer();
+    }
+
+    private static void stripScalingFromCorpseOrPet(LivingEntity living) {
+        if (living == null) return;
+        UUID id = living.m_20148_();
+        TRACKED_BOSSES.remove(id);
+        FlightSealManager.unregisterDomainBoss(id);
+        BossCombatManager.remove(id);
+        CompoundTag pdata = living.getPersistentData();
+        if (pdata.m_128471_(TAG_SCALED)) {
+            removeModifierIfPresent(living.m_21051_(Attributes.f_22276_), HP_MOD_ID);
+            removeModifierIfPresent(living.m_21051_(Attributes.f_22281_), DMG_MOD_ID);
+            removeModifierIfPresent(living.m_21051_(Attributes.f_22284_), ARMOR_MOD_ID);
+            removeModifierIfPresent(living.m_21051_(Attributes.f_22285_), TOUGH_MOD_ID);
+            removeModifierIfPresent(living.m_21051_(Attributes.f_22278_), KB_MOD_ID);
+            pdata.m_128473_(TAG_SCALED);
+            pdata.m_128473_(TAG_NEEDS_RESCALE);
+        }
+    }
+
+    private static void removeModifierIfPresent(AttributeInstance inst, UUID modId) {
+        if (inst != null && inst.m_22111_(modId) != null) {
+            inst.m_22120_(modId);
+        }
     }
 
     @SubscribeEvent
@@ -398,9 +426,8 @@ public final class VanillaScalingEvents {
             return;
         }
         CompoundTag pdata = living.getPersistentData();
-        if (EntityClassifier.isTamedOwnedOrCompanion(living)) {
-            TRACKED_BOSSES.remove(living.m_20148_());
-            FlightSealManager.unregisterDomainBoss(living.m_20148_());
+        if (EntityClassifier.isTamedOwnedOrCompanion(living) || EntityClassifier.isDeadOrSkeletalCorpse(living)) {
+            stripScalingFromCorpseOrPet(living);
             pdata.m_128379_(TAG_NEEDS_RESCALE, false);
             pdata.m_128379_(TAG_COMBAT_LOCKED, true);
             return;
@@ -631,6 +658,13 @@ public final class VanillaScalingEvents {
         victim.getPersistentData().m_128350_(TAG_LAST_RAW_DMG, unscaledFloor);
 
         float scaledPreDef = DmzScalingHelpers.computePreDefenseScaledDamage(rawAmount, dmgMult, alreadyScaled);
+        // Dragon Breath / magic / AreaEffectCloud hits bypass DMZ CombatEvent.isExcludedSource,
+        // so pass them through the victim's real DMZ Defense curve here so high-DEF endgame players
+        // are properly protected instead of taking unmitigated multi-thousand magic damage!
+        if (victim instanceof ServerPlayer victimPlayer
+                && (DmzScalingHelpers.isContinuousDotDamage(source, direct) || isDmzDefenseExcludedSource(source))) {
+            scaledPreDef = DmzStatsBridge.applyDmzDefenseToExcludedSource(victimPlayer, scaledPreDef);
+        }
         if (scaledPreDef != rawAmount) {
             event.setAmount(scaledPreDef);
         }
@@ -742,7 +776,9 @@ public final class VanillaScalingEvents {
         victim.getPersistentData().m_128473_(TAG_LAST_RAW_DMG);
         double dmgMult = Math.max(1.0, pdata.m_128459_(TAG_DMG_MULT));
         float fallbackFloor = (float) (event.getAmount() / dmgMult);
-        boolean allowUnderleveledBypass = "SAGA_FIXED".equals(pdata.m_128461_(TAG_EFFECTIVE_MODE));
+        boolean isSagaFixed = "SAGA_FIXED".equals(pdata.m_128461_(TAG_EFFECTIVE_MODE));
+        boolean bypassesDmzDef = isDmzDefenseExcludedSource(source);
+        boolean allowUnderleveledBypass = shouldAllowUnderleveledBypass(isSagaFixed, isDot, bypassesDmzDef);
 
         float capped = DefCalibrationMath.applyStage2SoftCap(
                 event.getAmount(),
@@ -949,6 +985,26 @@ public final class VanillaScalingEvents {
                 DmzScalingNetwork.sendBossNotify(sp, packet);
             }
         }
+    }
+
+    /**
+     * Pure helper: Stage 2 under-leveled danger bypass MUST NEVER fire for continuous DoT clouds
+     * (Dragon Breath / AreaEffectCloud) or magic damage that bypasses DMZ Defense.
+     */
+    public static boolean shouldAllowUnderleveledBypass(boolean isSagaFixed, boolean isDot, boolean bypassesDmzDef) {
+        return isSagaFixed && !isDot && !bypassesDmzDef;
+    }
+
+    private static boolean isDmzDefenseExcludedSource(DamageSource source) {
+        if (source == null) return false;
+        String msgId = source.m_19385_();
+        if (msgId == null) return false;
+        return "magic".equals(msgId)
+                || "indirectMagic".equals(msgId)
+                || "dragonBreath".equals(msgId)
+                || "wither".equals(msgId)
+                || "onFire".equals(msgId)
+                || "inFire".equals(msgId);
     }
 
     /**

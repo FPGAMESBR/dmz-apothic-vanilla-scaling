@@ -20,6 +20,7 @@ public final class DmzScalingClientEvents {
 
     private static void onRegisterGuiOverlays(RegisterGuiOverlaysEvent event) {
         event.registerAboveAll("dmzscaling_boss_contribution", BossContributionOverlay.INSTANCE);
+        event.registerAboveAll("dmzscaling_notification_cards", DmzScalingCardOverlay.INSTANCE);
     }
 
     private static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {

@@ -73,6 +73,15 @@ public final class DmzHudAdapter {
             return;
         }
 
+        // Custom anchor position (avoids minimap mods in TOP_RIGHT)
+        String cardPos = DmzScalingClientConfig.getNotificationCardPosition();
+        if (!"DMZ_DEFAULT".equals(cardPos)) {
+            int accent = resolveAccentForNotifyType(msg.type());
+            String detailLine = msg.detail().isEmpty() ? msg.extra() : msg.detail();
+            DmzScalingCardOverlay.pushCard(msg.title(), msg.subtitle(), detailLine, accent);
+            return;
+        }
+
         // Default: DMZ_NATIVE -> push sleek animated card to DragonMine Z's NotificationHUD
         try {
             int priority = switch (msg.type()) {
@@ -106,7 +115,9 @@ public final class DmzHudAdapter {
 
     public static void refreshFlightSealPin() {
         try {
-            boolean show = DmzScalingClientState.isSealActive()
+            boolean useNativeDmzHud = "DMZ_DEFAULT".equals(DmzScalingClientConfig.getNotificationCardPosition());
+            boolean show = useNativeDmzHud
+                    && DmzScalingClientState.isSealActive()
                     && DmzScalingClientConfig.isEnableAllNotifications()
                     && DmzScalingClientConfig.isShowFlightSealIndicator()
                     && "DMZ_NATIVE".equals(DmzScalingClientConfig.getHudDisplayMode());
@@ -139,8 +150,19 @@ public final class DmzHudAdapter {
     public static void clearPinned() {
         try {
             NotificationHUD.unpin(PIN_FLIGHT_SEAL);
+            DmzScalingCardOverlay.clearAll();
         } catch (Throwable ignored) {
         }
+    }
+
+    private static int resolveAccentForNotifyType(BossNotifyS2C.NotifyType type) {
+        return switch (type) {
+            case PHASE_TRANSITION -> 0xA855F7;
+            case SEAL_BROKEN -> 0x22C55E;
+            case TP_REWARD -> 0x38BDF8;
+            case INSUFFICIENT_CONTRIBUTION -> 0xF59E0B;
+            default -> resolveAccentColorFromDmzHudStyle(true) & 0x00FFFFFF;
+        };
     }
 
     public static int resolveAccentColorFromDmzHudStyle(boolean qualified) {

@@ -161,15 +161,16 @@ public final class EnderDragonController {
                 SoundEvents.f_11894_, SoundSource.HOSTILE, 3.0f, 0.65f);
         level.m_8767_(ParticleTypes.f_123799_, dragon.m_20185_(), dragon.m_20186_() + 2.0, dragon.m_20189_(),
                 40, 4.5, 2.5, 4.5, 0.08);
-        // Spawn a terrain-safe dragon-breath cloud directly at the nearest player's open position
+        // Spawn a terrain-safe dragon-breath cloud with 1s telegraph (waitTime=20) and standard amplifier 0
         ServerPlayer target = BossCombatManager.findNearestTarget(level, dragon, 96.0);
         if (target != null) {
             AreaEffectCloud cloud = new AreaEffectCloud(level, target.m_20185_(), target.m_20186_() + 0.1, target.m_20189_());
             cloud.m_19718_(dragon);
             cloud.m_19724_(ParticleTypes.f_123799_);
-            cloud.m_19712_(3.5f);
-            cloud.m_19734_(140); // 7 seconds
-            cloud.m_19716_(new MobEffectInstance(MobEffects.f_19602_, 1, 1));
+            cloud.m_19712_(3.0f);
+            cloud.m_19714_(20);  // 1-second telegraph before dealing damage
+            cloud.m_19734_(100); // 5 seconds duration
+            cloud.m_19716_(new MobEffectInstance(MobEffects.f_19602_, 1, 0));
             level.m_7967_(cloud);
         }
     }

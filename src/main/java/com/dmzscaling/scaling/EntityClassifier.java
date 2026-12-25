@@ -12,9 +12,12 @@ import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.monster.Enemy;
 
+import java.lang.reflect.Method;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Classifies entities into NONE, VANILLA_MOB, VANILLA_MINIBOSS, or VANILLA_BOSS
@@ -34,7 +37,95 @@ public final class EntityClassifier {
             "noeabosses"
     );
 
+    private record CorpseMethodHandles(
+            Method isModelDead,
+            Method isMobDead,
+            Method isSkeletal,
+            Method getDeathStage
+    ) {
+        static final CorpseMethodHandles NONE = new CorpseMethodHandles(null, null, null, null);
+    }
+
+    private static final Map<Class<?>, CorpseMethodHandles> CORPSE_METHODS_CACHE = new ConcurrentHashMap<>();
+
     private EntityClassifier() {
+    }
+
+    /**
+     * Pure-Java corpse state predicate tested standalone without booting Minecraft.
+     */
+    public static boolean isCorpseState(
+            boolean alive,
+            boolean deadOrDying,
+            boolean modelDead,
+            boolean mobDead,
+            boolean skeletal,
+            int deathStage
+    ) {
+        return !alive || deadOrDying || modelDead || mobDead || skeletal || deathStage > 0;
+    }
+
+    /**
+     * Detects dead/skeletal corpses (e.g. Ice and Fire EntityDragonBase with ModelDead/Skeletal/DeathStage)
+     * so corpses are NEVER scaled or healed back to full HP.
+     */
+    public static boolean isDeadOrSkeletalCorpse(LivingEntity living) {
+        if (living == null) {
+            return true;
+        }
+        boolean alive = living.m_6084_();
+        boolean deadOrDying = living.m_21224_();
+        if (!alive || deadOrDying) {
+            return true;
+        }
+        CorpseMethodHandles handles = CORPSE_METHODS_CACHE.computeIfAbsent(living.getClass(), cls -> {
+            Method mModelDead = findNoArgMethod(cls, "isModelDead");
+            Method mMobDead = findNoArgMethod(cls, "isMobDead");
+            Method mSkeletal = findNoArgMethod(cls, "isSkeletal");
+            Method mDeathStage = findNoArgMethod(cls, "getDeathStage");
+            if (mModelDead == null && mMobDead == null && mSkeletal == null && mDeathStage == null) {
+                return CorpseMethodHandles.NONE;
+            }
+            return new CorpseMethodHandles(mModelDead, mMobDead, mSkeletal, mDeathStage);
+        });
+        if (handles == CorpseMethodHandles.NONE) {
+            return false;
+        }
+        boolean modelDead = invokeBoolSafe(handles.isModelDead(), living);
+        boolean mobDead = invokeBoolSafe(handles.isMobDead(), living);
+        boolean skeletal = invokeBoolSafe(handles.isSkeletal(), living);
+        int deathStage = invokeIntSafe(handles.getDeathStage(), living);
+        return isCorpseState(alive, deadOrDying, modelDead, mobDead, skeletal, deathStage);
+    }
+
+    private static Method findNoArgMethod(Class<?> cls, String name) {
+        try {
+            Method m = cls.getMethod(name);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean invokeBoolSafe(Method m, Object target) {
+        if (m == null) return false;
+        try {
+            Object res = m.invoke(target);
+            return res instanceof Boolean b && b;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static int invokeIntSafe(Method m, Object target) {
+        if (m == null) return 0;
+        try {
+            Object res = m.invoke(target);
+            return (res instanceof Number n) ? n.intValue() : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     public static boolean isTamedOwnedOrCompanion(LivingEntity living) {
@@ -70,6 +161,9 @@ public final class EntityClassifier {
 
     public static DmzScalingHelpers.ScalingTier classifyLiving(LivingEntity living, String entityId) {
         if (living == null || entityId == null || entityId.isEmpty()) {
+            return DmzScalingHelpers.ScalingTier.NONE;
+        }
+        if (isDeadOrSkeletalCorpse(living)) {
             return DmzScalingHelpers.ScalingTier.NONE;
         }
         if (living.getPersistentData().m_128471_("dmzscaling.combat_escort")) {

@@ -392,6 +392,12 @@ public final class DmzScalingCommands {
                     DmzScalingClientConfig.setHudDisplayMode("MINIMAL_ACTIONBAR");
                     appliedOnClient[0] = true;
                 }
+                case "dmz_default", "top_left", "top_center", "top_right", "bottom_left", "bottom_right" -> {
+                    DmzScalingClientConfig.setEnableAllNotifications(true);
+                    DmzScalingClientConfig.setHudDisplayMode("DMZ_NATIVE");
+                    DmzScalingClientConfig.setNotificationCardPosition(norm.toUpperCase(Locale.ROOT));
+                    appliedOnClient[0] = true;
+                }
                 default -> { }
             }
             if (appliedOnClient[0]) {

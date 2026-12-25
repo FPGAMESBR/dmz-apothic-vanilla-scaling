@@ -2,6 +2,7 @@ package com.dmzscaling;
 
 import com.dmzscaling.client.DmzConfigMenuBridge;
 import com.dmzscaling.client.DmzHudAdapter;
+import com.dmzscaling.client.DmzScalingCardOverlay;
 import com.dmzscaling.client.DmzScalingClientState;
 import com.dmzscaling.combat.BossCombatState;
 import com.dmzscaling.combat.EnderDragonController;
@@ -1061,6 +1062,41 @@ public final class DmzScalingSelfTest {
                 DmzScalingHelpers.resolveBaseDamageAtFullRelease(240.5, 480.0, 1.0, 50, 1.0), 480.0, 0.01);
         assertNear("Debuffed totalMult (<1.0) never inflates base offense",
                 DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 200.0, 0.5, 0, 1.0), 200.0, 0.01);
+
+        // Playtest Fix #1: Dead / skeletal Ice & Fire dragon corpses MUST never be scaled
+        assertTrue("Dead/skeletal dragon (modelDead=true) detected as corpse",
+                EntityClassifier.isCorpseState(true, false, true, false, false, 0));
+        assertTrue("Skeletal dragon (skeletal=true) detected as corpse",
+                EntityClassifier.isCorpseState(true, false, false, false, true, 0));
+        assertTrue("Dragon with deathStage > 0 detected as corpse",
+                EntityClassifier.isCorpseState(true, false, false, false, false, 3));
+        assertFalse("Living healthy dragon is NOT a corpse",
+                EntityClassifier.isCorpseState(true, false, false, false, false, 0));
+
+        // Playtest Fix #2: Dragon Breath / magic DoT MUST NEVER trigger under-leveled soft-cap bypass
+        assertFalse("Dragon Breath DoT never bypasses Stage 2 soft cap even in SAGA_FIXED",
+                VanillaScalingEvents.shouldAllowUnderleveledBypass(true, true, false));
+        assertFalse("DMZ-DEF-bypassing magic damage never bypasses Stage 2 soft cap",
+                VanillaScalingEvents.shouldAllowUnderleveledBypass(true, false, true));
+        assertTrue("Normal physical SAGA_FIXED hit allows under-leveled danger bypass",
+                VanillaScalingEvents.shouldAllowUnderleveledBypass(true, false, false));
+
+        // Playtest Fix #3: Configurable Notification Card Position (minimap avoidance)
+        assertTrue("Empty card position normalizes to DMZ_DEFAULT",
+                "DMZ_DEFAULT".equals(DmzScalingClientConfig.normalizeNotificationCardPosition("")));
+        assertTrue("Lowercase bottom_left normalizes to BOTTOM_LEFT",
+                "BOTTOM_LEFT".equals(DmzScalingClientConfig.normalizeNotificationCardPosition("bottom_left")));
+        assertTrue("Card position cycle DMZ_DEFAULT -> TOP_LEFT -> TOP_CENTER -> BOTTOM_LEFT -> BOTTOM_RIGHT -> TOP_RIGHT -> DMZ_DEFAULT",
+                "TOP_LEFT".equals(DmzScalingClientConfig.nextNotificationCardPosition("DMZ_DEFAULT"))
+                        && "TOP_CENTER".equals(DmzScalingClientConfig.nextNotificationCardPosition("TOP_LEFT"))
+                        && "BOTTOM_LEFT".equals(DmzScalingClientConfig.nextNotificationCardPosition("TOP_CENTER"))
+                        && "BOTTOM_RIGHT".equals(DmzScalingClientConfig.nextNotificationCardPosition("BOTTOM_LEFT"))
+                        && "TOP_RIGHT".equals(DmzScalingClientConfig.nextNotificationCardPosition("BOTTOM_RIGHT"))
+                        && "DMZ_DEFAULT".equals(DmzScalingClientConfig.nextNotificationCardPosition("TOP_RIGHT")));
+        int[] tl = DmzScalingCardOverlay.computeCardXY("TOP_LEFT", 800, 450, 170, 42, 0);
+        int[] br = DmzScalingCardOverlay.computeCardXY("BOTTOM_RIGHT", 800, 450, 170, 42, 0);
+        assertTrue("TOP_LEFT anchor near left edge", tl[0] == 10 && tl[1] >= 10);
+        assertTrue("BOTTOM_RIGHT anchor near bottom-right corner", br[0] == 800 - 170 - 10 && br[1] > 350);
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

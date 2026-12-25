@@ -13,6 +13,7 @@ public final class DmzScalingClientConfig {
 
     public static final ForgeConfigSpec.BooleanValue ENABLE_ALL_NOTIFICATIONS;
     public static final ForgeConfigSpec.ConfigValue<String> HUD_DISPLAY_MODE;
+    public static final ForgeConfigSpec.ConfigValue<String> NOTIFICATION_CARD_POSITION;
     public static final ForgeConfigSpec.BooleanValue SHOW_BOSS_CONTRIBUTION_BAR;
     public static final ForgeConfigSpec.BooleanValue SHOW_BOSS_ENCOUNTER_BANNER;
     public static final ForgeConfigSpec.BooleanValue SHOW_FLIGHT_SEAL_INDICATOR;
@@ -35,6 +36,13 @@ public final class DmzScalingClientConfig {
         HUD_DISPLAY_MODE = b
                 .comment("Visual presentation style: DMZ_NATIVE (follows DMZ HudStyle), MINIMAL_ACTIONBAR (ultra-short 1-line text), or OFF.")
                 .define("hudDisplayMode", "DMZ_NATIVE");
+
+        NOTIFICATION_CARD_POSITION = b
+                .comment(
+                        "Screen corner for DMZ Scaling notification cards & Flight Seal badge (useful to avoid overlapping minimap mods).",
+                        "Values: DMZ_DEFAULT (uses DMZ's built-in NotificationHUD), TOP_LEFT, TOP_CENTER, BOTTOM_LEFT, BOTTOM_RIGHT, TOP_RIGHT."
+                )
+                .define("notificationCardPosition", "DMZ_DEFAULT");
 
         SHOW_BOSS_CONTRIBUTION_BAR = b
                 .comment("Show the slim DMZ-styled Boss Contribution & Void Barrier meter right below the Boss Health Bar.")
@@ -85,8 +93,31 @@ public final class DmzScalingClientConfig {
         };
     }
 
+    public static String normalizeNotificationCardPosition(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "DMZ_DEFAULT";
+        }
+        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+            case "DMZ_DEFAULT", "TOP_LEFT", "TOP_CENTER", "BOTTOM_LEFT", "BOTTOM_RIGHT", "TOP_RIGHT" ->
+                    raw.trim().toUpperCase(Locale.ROOT);
+            default -> "DMZ_DEFAULT";
+        };
+    }
+
+    public static String nextNotificationCardPosition(String current) {
+        return switch (normalizeNotificationCardPosition(current)) {
+            case "DMZ_DEFAULT" -> "TOP_LEFT";
+            case "TOP_LEFT" -> "TOP_CENTER";
+            case "TOP_CENTER" -> "BOTTOM_LEFT";
+            case "BOTTOM_LEFT" -> "BOTTOM_RIGHT";
+            case "BOTTOM_RIGHT" -> "TOP_RIGHT";
+            default -> "DMZ_DEFAULT";
+        };
+    }
+
     public static boolean isEnableAllNotifications() { return safeBool(ENABLE_ALL_NOTIFICATIONS, true); }
     public static String getHudDisplayMode() { return normalizeHudDisplayMode(safeString(HUD_DISPLAY_MODE, "DMZ_NATIVE")); }
+    public static String getNotificationCardPosition() { return normalizeNotificationCardPosition(safeString(NOTIFICATION_CARD_POSITION, "DMZ_DEFAULT")); }
     public static boolean isShowBossContributionBar() { return safeBool(SHOW_BOSS_CONTRIBUTION_BAR, true); }
     public static boolean isShowBossEncounterBanner() { return safeBool(SHOW_BOSS_ENCOUNTER_BANNER, true); }
     public static boolean isShowFlightSealIndicator() { return safeBool(SHOW_FLIGHT_SEAL_INDICATOR, true); }
@@ -96,6 +127,7 @@ public final class DmzScalingClientConfig {
 
     public static void setEnableAllNotifications(boolean v) { trySet(ENABLE_ALL_NOTIFICATIONS, v); }
     public static void setHudDisplayMode(String mode) { trySet(HUD_DISPLAY_MODE, normalizeHudDisplayMode(mode)); }
+    public static void setNotificationCardPosition(String pos) { trySet(NOTIFICATION_CARD_POSITION, normalizeNotificationCardPosition(pos)); }
     public static void setShowBossContributionBar(boolean v) { trySet(SHOW_BOSS_CONTRIBUTION_BAR, v); }
     public static void setShowBossEncounterBanner(boolean v) { trySet(SHOW_BOSS_ENCOUNTER_BANNER, v); }
     public static void setShowFlightSealIndicator(boolean v) { trySet(SHOW_FLIGHT_SEAL_INDICATOR, v); }

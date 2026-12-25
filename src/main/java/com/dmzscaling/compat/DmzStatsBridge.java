@@ -6,6 +6,7 @@ import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.scaling.DefCalibrationMath;
 import com.dmzscaling.scaling.ScalingEngine;
 import com.dmzscaling.seal.FlightSealManager;
+import com.dragonminez.common.init.entities.IBattlePower;
 import com.dragonminez.common.quest.Difficulty;
 import com.dragonminez.common.quest.PlayerQuestData;
 import com.dragonminez.common.stats.StatsCapability;
@@ -14,6 +15,8 @@ import com.dragonminez.common.stats.StatsProvider;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+
+import java.lang.reflect.Method;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -43,6 +46,8 @@ public final class DmzStatsBridge {
     private static final AtomicBoolean WARNED_DIAG_ERROR = new AtomicBoolean(false);
     private static final AtomicBoolean WARNED_DIFF_ERROR = new AtomicBoolean(false);
     private static final AtomicBoolean WARNED_FORM_ERROR = new AtomicBoolean(false);
+    private static volatile boolean revampBpSyncChecked = false;
+    private static volatile Method revampSyncBattlePowerMethod = null;
 
     private DmzStatsBridge() {
     }
@@ -378,6 +383,63 @@ public final class DmzStatsBridge {
                     readActiveFormMultiplier(weakestFallbackPlayer), weakestFallbackPlayer);
         }
         return PartyContext.DEFAULT;
+    }
+
+    /**
+     * Mitigates boss magic/breath DoT hits that DMZ's CombatEvent.isExcludedSource skips,
+     * applying the player's real DMZ Defense curve so high-DEF endgame players are never
+     * one-shot by Dragon Breath or magic clouds.
+     */
+    public static float applyDmzDefenseToExcludedSource(ServerPlayer player, float rawDamage) {
+        if (player == null || rawDamage <= 0.0f) {
+            return rawDamage;
+        }
+        try {
+            StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
+            if (data == null || data.getStatus() == null || !data.getStatus().isHasCreatedCharacter()) {
+                return rawDamage;
+            }
+            double post = data.calculatePostMitigationDamage(rawDamage, false, 0.0);
+            if (!Double.isFinite(post)) {
+                return rawDamage;
+            }
+            return (float) Math.max(0.0, Math.min(rawDamage, post));
+        } catch (Throwable ignored) {
+            return rawDamage;
+        }
+    }
+
+    /**
+     * Forces DragonMine Z (IBattlePower cache) and DMZ: OVERHAUL (ManualBattlePowerStatEvents)
+     * to recalculate the entity's Battle Power immediately after our mod applies scaled attributes.
+     */
+    public static void refreshEntityBattlePower(LivingEntity entity) {
+        if (entity == null || entity.m_9236_().m_5776_()) {
+            return;
+        }
+        try {
+            if (entity instanceof IBattlePower bp) {
+                bp.setBattlePower(0);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!DmzScalingHelpers.isDmzRevampLoaded()) {
+            return;
+        }
+        try {
+            if (!revampBpSyncChecked) {
+                revampBpSyncChecked = true;
+                Class<?> cls = Class.forName("com.dmzrevamp.revamp.battlepower.ManualBattlePowerStatEvents");
+                Method m = cls.getMethod("syncDmzBattlePower", LivingEntity.class);
+                m.setAccessible(true);
+                revampSyncBattlePowerMethod = m;
+            }
+            Method sync = revampSyncBattlePowerMethod;
+            if (sync != null) {
+                sync.invoke(null, entity);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static double sanitizeMult(double v) {

@@ -68,6 +68,9 @@ public final class DmzConfigMenuBridge {
                         DmzScalingClientConfig.setHudDisplayMode(next);
                         DmzHudAdapter.refreshFlightSealPin();
                     });
+            invokeAction(actionM, screen, catInterface, "gui.dmzscaling.config.card_position",
+                    cardPositionActionKey(DmzScalingClientConfig.getNotificationCardPosition()),
+                    DmzConfigMenuBridge::cycleNotificationCardPosition);
             invokeToggle4(toggleM, screen, catInterface, "gui.dmzscaling.config.contribution_bar",
                     DmzScalingClientConfig.isShowBossContributionBar(),
                     DmzScalingClientConfig::setShowBossContributionBar);
@@ -131,6 +134,9 @@ public final class DmzConfigMenuBridge {
                         DmzScalingClientConfig.setHudDisplayMode(next);
                         DmzHudAdapter.refreshFlightSealPin();
                     });
+            invokeAction(actionM, page, catInterface, "gui.dmzscaling.config.card_position",
+                    cardPositionActionKey(DmzScalingClientConfig.getNotificationCardPosition()),
+                    DmzConfigMenuBridge::cycleNotificationCardPosition);
             invokeToggle5(toggleM, page, catInterface, "gui.dmzscaling.config.contribution_bar",
                     DmzScalingClientConfig.isShowBossContributionBar(),
                     DmzScalingClientConfig::setShowBossContributionBar);
@@ -165,6 +171,27 @@ public final class DmzConfigMenuBridge {
                 DmzScalingMod.LOGGER.warn("[DMZ Scaling] Failed to populate DMZ Sparking DragonMineZPage options: {}", t.toString());
             }
         }
+    }
+
+    private static void cycleNotificationCardPosition() {
+        String next = DmzScalingClientConfig.nextNotificationCardPosition(
+                DmzScalingClientConfig.getNotificationCardPosition());
+        DmzScalingClientConfig.setNotificationCardPosition(next);
+        DmzHudAdapter.refreshFlightSealPin();
+        if (!"DMZ_DEFAULT".equals(next)) {
+            DmzScalingCardOverlay.pushCard("DMZ Scaling Card", "Position: " + next.replace('_', ' '), "", 0x22D3EE);
+        }
+    }
+
+    private static String cardPositionActionKey(String pos) {
+        return switch (DmzScalingClientConfig.normalizeNotificationCardPosition(pos)) {
+            case "TOP_LEFT" -> "gui.dmzscaling.value.pos_top_left";
+            case "TOP_CENTER" -> "gui.dmzscaling.value.pos_top_center";
+            case "BOTTOM_LEFT" -> "gui.dmzscaling.value.pos_bottom_left";
+            case "BOTTOM_RIGHT" -> "gui.dmzscaling.value.pos_bottom_right";
+            case "TOP_RIGHT" -> "gui.dmzscaling.value.pos_top_right";
+            default -> "gui.dmzscaling.value.pos_dmz_default";
+        };
     }
 
     private static void cycleProgressionMode() {

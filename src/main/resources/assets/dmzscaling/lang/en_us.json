@@ -1,6 +1,7 @@
 {
   "gui.dmzscaling.config.notifications": "DMZ Scaling: Notifications",
   "gui.dmzscaling.config.hud_mode": "DMZ Scaling: HUD Style",
+  "gui.dmzscaling.config.card_position": "DMZ Scaling: Card Position",
   "gui.dmzscaling.config.contribution_bar": "DMZ Scaling: Contribution Bar",
   "gui.dmzscaling.config.flight_seal_badge": "DMZ Scaling: Flight Seal Badge",
   "gui.dmzscaling.config.phase_tp_alerts": "DMZ Scaling: Phase & TP Alerts",
@@ -11,6 +12,12 @@
   "gui.dmzscaling.value.hud_dmz": "DMZ Native",
   "gui.dmzscaling.value.hud_minimal": "Minimal",
   "gui.dmzscaling.value.off": "Off",
+  "gui.dmzscaling.value.pos_dmz_default": "DMZ Default",
+  "gui.dmzscaling.value.pos_top_left": "Top Left",
+  "gui.dmzscaling.value.pos_top_center": "Top Center",
+  "gui.dmzscaling.value.pos_top_right": "Top Right",
+  "gui.dmzscaling.value.pos_bottom_left": "Bottom Left",
+  "gui.dmzscaling.value.pos_bottom_right": "Bottom Right",
   "gui.dmzscaling.value.mode_saga": "Saga Fixed",
   "gui.dmzscaling.value.mode_rematch": "Saga + Rematch",
   "gui.dmzscaling.value.mode_legacy": "Legacy Dynamic"
