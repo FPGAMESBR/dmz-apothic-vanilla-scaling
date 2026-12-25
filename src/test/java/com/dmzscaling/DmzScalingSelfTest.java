@@ -1,8 +1,13 @@
 package com.dmzscaling;
 
+import com.dmzscaling.client.DmzConfigMenuBridge;
+import com.dmzscaling.client.DmzHudAdapter;
+import com.dmzscaling.client.DmzScalingClientState;
 import com.dmzscaling.combat.BossCombatState;
 import com.dmzscaling.combat.EnderDragonController;
 import com.dmzscaling.compat.NoeaCompatBridge;
+import com.dmzscaling.network.BossContributionS2C;
+import com.dmzscaling.network.UpdateGameplayConfigC2S;
 import com.dmzscaling.config.DmzScalingClientConfig;
 import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.config.PresetManager;
@@ -956,6 +961,30 @@ public final class DmzScalingSelfTest {
             dState.tickTimers();
         }
         assertTrue("Void Barrier auto-expires after 240 ticks (zero softlock)", dState.getBarrierHp() <= 0.0 && dState.getBarrierTicksRemaining() == 0);
+
+        // === v2.0 Task 7: Network, DMZ HUD Formatting, Contribution State & OP Server Menu Visibility ===
+        assertTrue("formatCompactNumber(180000) == 180K", "180K".equals(DmzHudAdapter.formatCompactNumber(180_000)));
+        assertTrue("formatCompactNumber(1450000) == 1.45M", "1.45M".equals(DmzHudAdapter.formatCompactNumber(1_450_000)));
+        assertTrue("formatCompactNumber(950) == 950", "950".equals(DmzHudAdapter.formatCompactNumber(950)));
+        assertTrue("Singleplayer always shows Gameplay options",
+                DmzConfigMenuBridge.shouldShowGameplayOptions(true, false));
+        assertFalse("Dedicated server non-OP HIDES Gameplay options",
+                DmzConfigMenuBridge.shouldShowGameplayOptions(false, false));
+        assertTrue("Dedicated server OP >= 2 SHOWS Gameplay options",
+                DmzConfigMenuBridge.shouldShowGameplayOptions(false, true));
+        assertTrue("UpdateGameplayConfigC2S allows progressionMode",
+                UpdateGameplayConfigC2S.isAllowedKey("progressionMode"));
+        assertFalse("UpdateGameplayConfigC2S rejects unknown key",
+                UpdateGameplayConfigC2S.isAllowedKey("arbitraryHackKey"));
+
+        DmzScalingClientState.updateContribution(
+                new BossContributionS2C(java.util.UUID.randomUUID(), "Ender Dragon", 108_000, 180_000,
+                        28_000, 0.155, 0.15, true, 1, 2, 150_000, 215_600, 9),
+                1000L
+        );
+        assertTrue("Contribution snapshot active within 3s window", DmzScalingClientState.getActiveContribution(3500L) != null);
+        assertTrue("Contribution snapshot expires cleanly after 3s", DmzScalingClientState.getActiveContribution(5000L) == null);
+        DmzScalingClientState.clearAll();
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

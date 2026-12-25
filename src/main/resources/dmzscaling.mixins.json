@@ -9,6 +9,10 @@
     "BossEventsMixin",
     "FlyToggleC2SMixin"
   ],
+  "client": [
+    "ConfigMenuScreenMixin",
+    "SparkingConfigPageMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

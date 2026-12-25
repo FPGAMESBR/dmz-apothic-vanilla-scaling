@@ -1,0 +1,17 @@
+{
+  "gui.dmzscaling.config.notifications": "DMZ Scaling: Avisos e HUD",
+  "gui.dmzscaling.config.hud_mode": "DMZ Scaling: Estilo do HUD",
+  "gui.dmzscaling.config.contribution_bar": "DMZ Scaling: Barra de Contribuição",
+  "gui.dmzscaling.config.flight_seal_badge": "DMZ Scaling: Aviso Selo de Voo",
+  "gui.dmzscaling.config.phase_tp_alerts": "DMZ Scaling: Avisos de Fase e TP",
+  "gui.dmzscaling.config.progression_mode": "DMZ Scaling: Modo de Bosses",
+  "gui.dmzscaling.config.flight_seal": "DMZ Scaling: Selo de Voo de Ki",
+  "gui.dmzscaling.config.combat_overhaul": "DMZ Scaling: Rework de Bosses",
+  "gui.dmzscaling.config.tp_rewards": "DMZ Scaling: Recompensa de TP",
+  "gui.dmzscaling.value.hud_dmz": "Nativo DMZ",
+  "gui.dmzscaling.value.hud_minimal": "Minimalista",
+  "gui.dmzscaling.value.off": "Desligado",
+  "gui.dmzscaling.value.mode_saga": "Saga Fixo",
+  "gui.dmzscaling.value.mode_rematch": "Saga + Rematch",
+  "gui.dmzscaling.value.mode_legacy": "Dinâmico Clássico"
+}
