@@ -1033,6 +1033,23 @@ public final class DmzScalingSelfTest {
         assertTrue("Simulation preview contains Wither Penultimate Saga",
                 simWither.contains("minecraft:wither") && simWither.contains("Penultimate Saga"));
 
+        // === Final Review Fix Pass (RED -> GREEN) ===
+        // Fix #1: Non-player damage (TNT/End Crystal/Noea companion with contributorId=null) MUST still route through Void Barrier & Phase Clamps
+        assertTrue("Non-player damage on tracked boss routes through BossCombatManager (Void Barrier/clamps)",
+                VanillaScalingEvents.shouldRouteBossCombatHurt(true, false, false));
+        assertFalse("Tamed/companion entity does NOT route through BossCombatManager",
+                VanillaScalingEvents.shouldRouteBossCombatHurt(true, true, true));
+
+        // Fix #2: WORLD scope First-Kill only triggers newlyUnlocked=true on the FIRST world kill, not subsequent players
+        FirstKillProgressData worldScopeFk = new FirstKillProgressData();
+        assertTrue("WORLD scope: first player kill returns newlyUnlocked=true",
+                worldScopeFk.markFirstKill(playerA, "minecraft:ender_dragon", "WORLD"));
+        assertFalse("WORLD scope: second player kill on already-defeated boss returns newlyUnlocked=false",
+                worldScopeFk.markFirstKill(playerB, "minecraft:ender_dragon", "WORLD"));
+        assertTrue("PER_PLAYER scope: second player still unlocks their own First-Kill independently",
+                worldScopeFk.markFirstKill(playerB, "minecraft:wither", "PER_PLAYER")
+                        && worldScopeFk.markFirstKill(playerA, "minecraft:wither", "PER_PLAYER"));
+
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
 }

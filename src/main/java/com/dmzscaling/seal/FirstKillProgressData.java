@@ -121,9 +121,10 @@ public final class FirstKillProgressData extends SavedData {
 
     /**
      * Marks a boss as defeated for a specific player (and updates worldDefeated).
-     * Returns true if this was a NEW first-kill unlock for this player.
+     * Returns true if this was a NEW first-kill unlock under the given scope
+     * ("WORLD" -> only on the very first world defeat; "PER_PLAYER" -> first defeat for this player).
      */
-    public synchronized boolean markFirstKill(UUID playerId, String bossEntityId) {
+    public synchronized boolean markFirstKill(UUID playerId, String bossEntityId, String scope) {
         String id = normalizeId(bossEntityId);
         if (id.isEmpty()) {
             return false;
@@ -136,7 +137,15 @@ public final class FirstKillProgressData extends SavedData {
         if (worldAdded || playerAdded) {
             m_77762_();
         }
-        return playerAdded;
+        return "WORLD".equalsIgnoreCase(scope) ? worldAdded : playerAdded;
+    }
+
+    /**
+     * Marks a boss as defeated for a specific player (PER_PLAYER scope semantics).
+     * Returns true if this was a NEW first-kill unlock for this player.
+     */
+    public synchronized boolean markFirstKill(UUID playerId, String bossEntityId) {
+        return markFirstKill(playerId, bossEntityId, "PER_PLAYER");
     }
 
     public synchronized void grantPlayer(UUID playerId, String bossEntityId) {

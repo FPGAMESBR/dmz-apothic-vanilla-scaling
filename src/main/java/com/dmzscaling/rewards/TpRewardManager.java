@@ -135,6 +135,10 @@ public final class TpRewardManager {
         long nowMs = System.currentTimeMillis();
         long windowMs = Math.max(0L, DmzScalingConfig.getTpAntiFarmWindowSeconds() * 1000L);
 
+        String firstKillScope = DmzScalingConfig.getFirstKillScope();
+        boolean worldWasAlreadyDefeated = "WORLD".equalsIgnoreCase(firstKillScope)
+                && fkData.hasFirstKill(null, lowerId, "WORLD");
+
         List<KillRewardOutcome> outcomes = new ArrayList<>(contributions.size());
         for (DamageContributionTracker.PlayerContribution contrib : contributions) {
             UUID pid = contrib.playerId();
@@ -142,7 +146,11 @@ public final class TpRewardManager {
                 outcomes.add(new KillRewardOutcome(pid, false, false, contrib.percentOfEffectivePool(), contrib.requiredPercent(), 0));
                 continue;
             }
-            boolean newlyUnlocked = fkData.markFirstKill(pid, lowerId);
+            boolean newlyUnlocked = fkData.markFirstKill(pid, lowerId, firstKillScope);
+            if ("WORLD".equalsIgnoreCase(firstKillScope) && !worldWasAlreadyDefeated) {
+                // Every qualified participant on the very first world kill shares the First-Kill unlock & bonus
+                newlyUnlocked = true;
+            }
             int grantedTp = 0;
             if (tpEnabled && server != null) {
                 ServerPlayer sp = server.m_6846_().m_11259_(pid);

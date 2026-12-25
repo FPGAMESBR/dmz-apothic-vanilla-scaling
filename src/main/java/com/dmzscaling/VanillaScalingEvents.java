@@ -557,36 +557,44 @@ public final class VanillaScalingEvents {
         }
         Entity attacker = source.m_7639_();
 
-        // Player (or player projectile/summon) hitting a tracked Boss/Mini-Boss
+        // Any damage hitting a tracked Boss/Mini-Boss (players, projectiles, summons, TNT, End Crystals, companions)
         LivingEntity parentBoss = BossCombatManager.resolveParentBoss((Entity) victim);
         if (parentBoss != null && TRACKED_BOSSES.contains(parentBoss.m_20148_())) {
-            UUID contributorId = DamageContributionTracker.resolveAttributablePlayer(
-                    source, DmzScalingConfig.isCompanionDamageCountsForFirstKill());
-            if (contributorId != null) {
-                if (EntityClassifier.isTamedOwnedOrCompanion(parentBoss)) {
-                    TRACKED_BOSSES.remove(parentBoss.m_20148_());
-                } else {
+            boolean isTamedOrCompanion = EntityClassifier.isTamedOwnedOrCompanion(parentBoss);
+            if (isTamedOrCompanion) {
+                TRACKED_BOSSES.remove(parentBoss.m_20148_());
+            } else {
+                UUID contributorId = DamageContributionTracker.resolveAttributablePlayer(
+                        source, DmzScalingConfig.isCompanionDamageCountsForFirstKill());
+                float incoming = event.getAmount();
+
+                if (contributorId != null) {
                     lockAndAnnounceOnFirstCombat(level, parentBoss);
                     handleMidFightCoopJoin(level, parentBoss, contributorId);
-
-                    float incoming = event.getAmount();
                     // Apply mid-fight excess transformation dampener (prevents boss Max HP from jumping!)
                     if (attacker instanceof ServerPlayer sp) {
                         incoming = applyMidFightFormDampener(parentBoss, sp, incoming);
                     }
-                    // Route Ender Dragon Void Barrier / Phase clamping & Wither anti-kite tracking
+                }
+
+                // Route Ender Dragon Void Barrier / Phase clamping & Wither anti-kite tracking for ALL non-admin hits
+                // (including TNT, End Crystals, beds, lightning, and Noea companions when excluded from First-Kill credit)
+                boolean isAdminOrVoidKill = isAdminOrVoidKillDamage(source, incoming);
+                if (!isAdminOrVoidKill && shouldRouteBossCombatHurt(true, false, contributorId != null)) {
                     incoming = BossCombatManager.onTrackedBossHurt(
                             level, parentBoss, source, incoming, DamageContributionTracker.global());
+                }
 
+                if (contributorId != null) {
                     parentBoss.getPersistentData().m_128350_(TAG_LAST_PLAYER_HIT_PRE, incoming);
-                    if (incoming <= 0.0f) {
-                        event.setAmount(0.0f);
-                        event.setCanceled(true);
-                        return;
-                    }
-                    if (incoming != event.getAmount()) {
-                        event.setAmount(incoming);
-                    }
+                }
+                if (incoming <= 0.0f) {
+                    event.setAmount(0.0f);
+                    event.setCanceled(true);
+                    return;
+                }
+                if (incoming != event.getAmount()) {
+                    event.setAmount(incoming);
                 }
             }
         }
@@ -941,6 +949,23 @@ public final class VanillaScalingEvents {
                 DmzScalingNetwork.sendBossNotify(sp, packet);
             }
         }
+    }
+
+    /**
+     * Pure helper verifying whether an incoming hit on an entity should route through
+     * BossCombatManager (Void Barrier / Phase Clamping / anti-kite). Non-player damage
+     * (TNT, End Crystals, beds, companions) MUST still route through combat mechanics.
+     */
+    public static boolean shouldRouteBossCombatHurt(boolean isTrackedBoss, boolean isTamedOrCompanion, boolean hasContributor) {
+        return isTrackedBoss && !isTamedOrCompanion;
+    }
+
+    private static boolean isAdminOrVoidKillDamage(DamageSource source, float incoming) {
+        if (incoming >= 1.0e8f) {
+            return true;
+        }
+        String msgId = (source != null) ? source.m_19385_() : null;
+        return "genericKill".equals(msgId) || "outOfWorld".equals(msgId);
     }
 
     private static boolean isMeleeDamageType(DamageSource source) {
