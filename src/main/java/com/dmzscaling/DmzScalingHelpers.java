@@ -1283,4 +1283,31 @@ public final class DmzScalingHelpers {
     public static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
     }
+
+    public static String formatCompact(double value) {
+        if (!Double.isFinite(value) || value <= 0.0) {
+            return "0";
+        }
+        if (value >= 1_000_000_000.0) {
+            return trimZeros(String.format(Locale.ROOT, "%.2f", value / 1_000_000_000.0)) + "B";
+        }
+        if (value >= 1_000_000.0) {
+            return trimZeros(String.format(Locale.ROOT, "%.2f", value / 1_000_000.0)) + "M";
+        }
+        if (value >= 1_000.0) {
+            double k = value / 1_000.0;
+            return (k >= 100.0)
+                    ? Math.round(k) + "K"
+                    : trimZeros(String.format(Locale.ROOT, "%.1f", k)) + "K";
+        }
+        return String.valueOf(Math.round(value));
+    }
+
+    private static String trimZeros(String raw) {
+        if (!raw.contains(".")) return raw;
+        int end = raw.length();
+        while (end > 0 && raw.charAt(end - 1) == '0') end--;
+        if (end > 0 && raw.charAt(end - 1) == '.') end--;
+        return raw.substring(0, end);
+    }
 }

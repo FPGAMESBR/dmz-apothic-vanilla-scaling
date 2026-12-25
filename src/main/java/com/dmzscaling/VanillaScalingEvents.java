@@ -1,52 +1,68 @@
 package com.dmzscaling;
 
+import com.dmzscaling.combat.BossCombatManager;
+import com.dmzscaling.combat.BossCombatState;
+import com.dmzscaling.compat.ApotheosisInvaderScaler;
+import com.dmzscaling.compat.DmzStatsBridge;
 import com.dmzscaling.config.DmzScalingConfig;
-import com.dragonminez.common.quest.Difficulty;
-import com.dragonminez.common.quest.PlayerQuestData;
-import com.dragonminez.common.stats.StatsCapability;
-import com.dragonminez.common.stats.StatsData;
-import com.dragonminez.common.stats.StatsProvider;
-import net.minecraftforge.fml.ModList;
+import com.dmzscaling.network.BossContributionS2C;
+import com.dmzscaling.network.BossNotifyS2C;
+import com.dmzscaling.network.DmzScalingNetwork;
+import com.dmzscaling.network.FlightSealStateS2C;
+import com.dmzscaling.rewards.DamageContributionTracker;
+import com.dmzscaling.rewards.TpRewardManager;
+import com.dmzscaling.scaling.DefCalibrationMath;
+import com.dmzscaling.scaling.EntityClassifier;
+import com.dmzscaling.scaling.EntityProfile;
+import com.dmzscaling.scaling.ProfileRegistry;
+import com.dmzscaling.scaling.SagaBand;
+import com.dmzscaling.scaling.SagaBenchmarkResolver;
+import com.dmzscaling.scaling.ScalingEngine;
+import com.dmzscaling.scaling.TransformationBalance;
+import com.dmzscaling.seal.FlightSealManager;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.OwnableEntity;
-import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
-import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.living.LivingHealEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Handles 2-stage DMZ Defense-aware scaling, lazy combat rescaling, party co-op HP scaling,
- * End Crystal / Wither passive regeneration scaling, and DoT soft caps.
+ * Modular v2.0 server event orchestrator connecting live Saga scaling, DEF-aware two-stage combat,
+ * First-Kill DMZ Ki Flight Seals, Vanilla Boss Combat Overhaul, anti-carry contribution tracking,
+ * DMZ TP rewards, Apotheosis 2.0 dynamic invaders, and dedicated-server per-player syncing.
  */
 public final class VanillaScalingEvents {
 
@@ -55,36 +71,108 @@ public final class VanillaScalingEvents {
     public static final String TAG_COMBAT_LOCKED = "dmzscaling.combat_locked";
     public static final String TAG_ANNOUNCED = "dmzscaling.announced";
     public static final String TAG_TIER = "dmzscaling.tier";
+    public static final String TAG_EFFECTIVE_MODE = "dmzscaling.mode";
+    public static final String TAG_SAGA_BAND = "dmzscaling.band";
     public static final String TAG_HP_MULT = "dmzscaling.hp_mult";
     public static final String TAG_DMG_MULT = "dmzscaling.dmg_mult";
+    public static final String TAG_LOCKED_FORM_FACTOR = "dmzscaling.form_factor";
     public static final String TAG_SAMPLE_LVL = "dmzscaling.sample_lvl";
     public static final String TAG_PARTY_SIZE = "dmzscaling.party_size";
     public static final String TAG_DIFFICULTY_LABEL = "dmzscaling.difficulty_label";
     public static final String TAG_WITHER_TOPPED = "dmzscaling.wither_topped";
     public static final String TAG_LAST_RAW_DMG = "dmzscaling.last_raw_dmg";
+    public static final String TAG_LAST_PLAYER_HIT_PRE = "dmzscaling.last_player_pre_dmg";
     private static final String APOTH_BOSS_TAG = "apoth.boss";
 
     private static final UUID HP_MOD_ID = UUID.fromString("91d4a7c2-4f10-4b28-9c12-1048a0c10001");
     private static final UUID DMG_MOD_ID = UUID.fromString("91d4a7c2-4f10-4b28-9c12-1048a0c10002");
     private static final UUID ARMOR_MOD_ID = UUID.fromString("91d4a7c2-4f10-4b28-9c12-1048a0c10003");
     private static final UUID TOUGH_MOD_ID = UUID.fromString("91d4a7c2-4f10-4b28-9c12-1048a0c10004");
+    private static final UUID KB_MOD_ID = UUID.fromString("91d4a7c2-4f10-4b28-9c12-1048a0c10005");
 
-    // Fast O(1) active boss/miniboss tracker so onLivingTick has zero overhead on normal mobs
     private static final Set<UUID> TRACKED_BOSSES = ConcurrentHashMap.newKeySet();
-
-    private static final AtomicBoolean WARNED_PLAYER_DIAG_ERROR = new AtomicBoolean(false);
-    private static final AtomicBoolean WARNED_DIFFICULTY_READ_ERROR = new AtomicBoolean(false);
-    private static final AtomicBoolean WARNED_ULTRA_INIT_ERROR = new AtomicBoolean(false);
-    private static final AtomicBoolean WARNED_ULTRA_READ_ERROR = new AtomicBoolean(false);
-    private static final AtomicBoolean WARNED_PRESTIGE_INIT_ERROR = new AtomicBoolean(false);
-    private static final AtomicBoolean WARNED_PRESTIGE_READ_ERROR = new AtomicBoolean(false);
+    private static final Map<UUID, Integer> CATACLYSM_CLAMP_HITS = new ConcurrentHashMap<>();
+    private static final AtomicBoolean WARNED_CATACLYSM_CAP = new AtomicBoolean(false);
 
     private VanillaScalingEvents() {
     }
 
-    private static void warnOnce(AtomicBoolean flag, String context, Throwable error) {
-        if (flag.compareAndSet(false, true)) {
-            DmzScalingMod.LOGGER.warn("[DMZ Scaling] {}: {}", context, error.toString());
+    /**
+     * Pure-Java Cataclysm damage_cap/dps_cap clamp detector tested standalone.
+     */
+    public static boolean isSevereCataclysmDamageClamp(String entityId, float preDamage, float postDamage) {
+        if (entityId == null || !entityId.toLowerCase(Locale.ROOT).startsWith("cataclysm:")) {
+            return false;
+        }
+        return preDamage >= 200.0f && postDamage > 0.0f && postDamage <= 35.0f && preDamage >= postDamage * 8.0f;
+    }
+
+    @SubscribeEvent
+    public static void onServerStarted(ServerStartedEvent event) {
+        DmzScalingConfig.bakeCaches();
+        SagaBenchmarkResolver.refreshFromQuestRegistry();
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        TRACKED_BOSSES.clear();
+        CATACLYSM_CLAMP_HITS.clear();
+        FlightSealManager.clearAll();
+        BossCombatManager.clearAll();
+        DamageContributionTracker.global().clearAll();
+        TpRewardManager.clearAntiFarmHistory();
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            syncPlayerStateOnServer(sp);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            syncPlayerStateOnServer(sp);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            syncPlayerStateOnServer(sp);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            FlightSealManager.clearPlayerState(sp.m_20148_());
+        }
+    }
+
+    private static void syncPlayerStateOnServer(ServerPlayer sp) {
+        FlightSealManager.SealEvaluation eval = FlightSealManager.evaluateForPlayer(sp);
+        FlightSealManager.setLastEvaluation(sp.m_20148_(), eval);
+        if (eval.isSealed()) {
+            FlightSealManager.suppressDmzKiFlightSafely(sp, eval);
+        }
+        DmzScalingNetwork.sendFlightSealState(sp, new FlightSealStateS2C(eval.type(), eval.bossDisplayName(), eval.dimensionId()));
+        DmzScalingNetwork.sendGameplayConfigSync(sp);
+    }
+
+    @SubscribeEvent
+    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer sp)) {
+            return;
+        }
+        if (sp.f_19797_ % 5 != 0) {
+            return;
+        }
+        FlightSealManager.SealEvaluation changed = FlightSealManager.enforceTick(sp);
+        if (changed != null) {
+            DmzScalingNetwork.sendFlightSealState(sp,
+                    new FlightSealStateS2C(changed.type(), changed.bossDisplayName(), changed.dimensionId()));
         }
     }
 
@@ -97,12 +185,23 @@ public final class VanillaScalingEvents {
         if (!(raw instanceof LivingEntity living) || raw instanceof Player) {
             return;
         }
-        if (isTamedOrOwned(living)) {
+        if (EntityClassifier.isTamedOwnedOrCompanion(living)) {
             TRACKED_BOSSES.remove(living.m_20148_());
             return;
         }
+
         CompoundTag pdata = living.getPersistentData();
+        // Apotheosis 2.0 dynamic invader scaling (rarity-weighted, preserving affixes/gear)
         if (pdata.m_128471_(APOTH_BOSS_TAG)) {
+            if (DmzScalingConfig.isScaleApotheosisInvaders() && !pdata.m_128471_(ApotheosisInvaderScaler.TAG_APOTH_SCALED)) {
+                ResourceLocation key = EntityType.m_20613_(living.m_6095_());
+                String idStr = (key != null) ? key.toString() : "";
+                DmzStatsBridge.PartyContext ctx = DmzStatsBridge.samplePartyContext(
+                        level, living, idStr, DmzScalingConfig.getBossScanRange(), DmzScalingConfig.getPartyScanRange(), true);
+                if (ctx.foundLoadedPlayer()) {
+                    ApotheosisInvaderScaler.scaleApotheosisInvader(living, ctx.aggregatedPower(), DmzScalingHelpers.isEffectiveUncappedBossMode());
+                }
+            }
             return;
         }
 
@@ -111,20 +210,19 @@ public final class VanillaScalingEvents {
             return;
         }
         String idStr = entityId.toString();
-        DmzScalingHelpers.ScalingTier tier = classifyEntity(living, idStr);
+        DmzScalingHelpers.ScalingTier tier = EntityClassifier.classifyLiving(living, idStr);
         if (tier == DmzScalingHelpers.ScalingTier.NONE) {
             return;
         }
 
         if (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS || tier == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS) {
             TRACKED_BOSSES.add(living.m_20148_());
+            FlightSealManager.registerOrUpdateDomainBoss(living, idStr);
         }
 
-        // Already scaled and does not need lazy rescale
         if (pdata.m_128471_(TAG_SCALED) && !pdata.m_128471_(TAG_NEEDS_RESCALE)) {
             return;
         }
-
         applyOrRefreshScaling(level, living, tier, false);
     }
 
@@ -135,25 +233,30 @@ public final class VanillaScalingEvents {
         }
         Entity e = event.getEntity();
         if (e != null) {
-            TRACKED_BOSSES.remove(e.m_20148_());
+            UUID id = e.m_20148_();
+            TRACKED_BOSSES.remove(id);
+            CATACLYSM_CLAMP_HITS.remove(id);
+            FlightSealManager.unregisterDomainBoss(id);
+            BossCombatManager.remove(id);
+            DamageContributionTracker.global().clearBoss(id);
         }
     }
 
     public static boolean isTamedOrOwned(LivingEntity living) {
-        if (living == null || !DmzScalingConfig.isSkipTamedAndOwnedEntities()) {
-            return false;
-        }
-        if (living instanceof TamableAnimal tamable && tamable.m_21824_()) {
-            return true;
-        }
-        if (living instanceof OwnableEntity ownable && ownable.m_21805_() != null) {
-            return true;
-        }
-        return false;
+        return EntityClassifier.isTamedOwnedOrCompanion(living);
+    }
+
+    public static DmzScalingHelpers.ScalingTier classifyEntity(LivingEntity living, String idStr) {
+        return EntityClassifier.classifyLiving(living, idStr);
+    }
+
+    public static DmzScalingHelpers.PlayerPowerDiagnostics readPlayerDiagnostics(ServerPlayer player) {
+        return DmzStatsBridge.readPlayerDiagnostics(player);
     }
 
     /**
-     * Applies or refreshes DMZ scaling on a target entity. Returns true if scaled with a valid loaded player.
+     * Applies or refreshes v2.0 dual-progression scaling (SAGA_FIXED / SAGA_THEN_DYNAMIC / LEGACY_DYNAMIC)
+     * plus DEF-aware Stage 1 damage calibration and anti-stunlock knockback resistance.
      */
     public static boolean applyOrRefreshScaling(
             ServerLevel level,
@@ -161,73 +264,61 @@ public final class VanillaScalingEvents {
             DmzScalingHelpers.ScalingTier tier,
             boolean forceAnnounce
     ) {
-        if (isTamedOrOwned(living)) {
+        if (EntityClassifier.isTamedOwnedOrCompanion(living)) {
             TRACKED_BOSSES.remove(living.m_20148_());
             return false;
         }
+        ResourceLocation key = EntityType.m_20613_(living.m_6095_());
+        String idStr = (key != null) ? key.toString() : "";
+        String dimId = level.m_46472_().m_135782_().toString();
+
         double scanRange = (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB)
                 ? DmzScalingConfig.getMobScanRange()
                 : DmzScalingConfig.getBossScanRange();
-        boolean fallbackAnyInDimension = (tier != DmzScalingHelpers.ScalingTier.VANILLA_MOB);
+        boolean fallbackAny = (tier != DmzScalingHelpers.ScalingTier.VANILLA_MOB);
 
-        PartySample sample = samplePartyBasePower(
-                level,
-                living,
-                scanRange,
-                DmzScalingConfig.getPartyScanRange(),
-                fallbackAnyInDimension
-        );
+        DmzStatsBridge.PartyContext party = DmzStatsBridge.samplePartyContext(
+                level, living, idStr, scanRange, DmzScalingConfig.getPartyScanRange(), fallbackAny);
 
         AttributeInstance maxHpAttr = living.m_21051_(Attributes.f_22276_);
         double vanillaHp = (maxHpAttr != null) ? Math.max(1.0, maxHpAttr.m_22115_()) : 20.0;
-        boolean uncappedBossMode = DmzScalingHelpers.isEffectiveUncappedBossMode();
+        AttributeInstance atkAttr = living.m_21051_(Attributes.f_22281_);
+        double vanillaAtk = (atkAttr != null) ? Math.max(2.0, atkAttr.m_22115_()) : ((tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS) ? 10.0 : 6.0);
 
-        DmzScalingHelpers.ComputedScaling baseScaling = switch (tier) {
-            case VANILLA_BOSS -> DmzScalingHelpers.computeVanillaBossScaling(vanillaHp, sample.aggregatedPower(), uncappedBossMode);
-            case VANILLA_MINIBOSS -> DmzScalingHelpers.computeVanillaMinibossScaling(vanillaHp, sample.aggregatedPower(), uncappedBossMode);
-            case VANILLA_MOB -> DmzScalingHelpers.computeVanillaMobScaling(sample.aggregatedPower());
-            default -> null;
-        };
-        if (baseScaling == null) {
-            return false;
-        }
+        SagaBand band = ProfileRegistry.resolveDefaultBandFor(idStr, tier);
+        EntityProfile profile = ProfileRegistry.getEntityProfile(idStr).orElse(EntityProfile.NONE);
+        boolean uncapped = DmzScalingHelpers.isEffectiveUncappedBossMode();
 
-        double safeMaxHpMult = Math.max(1.0, DmzScalingHelpers.SAFE_MAX_ENTITY_HP / vanillaHp);
-        DmzScalingHelpers.DifficultyScale diff = sample.aggregatedPower().safeDifficulty();
-        double diffHpFactor = (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()
-                && Double.isFinite(diff.hpMultiplier()) && diff.hpMultiplier() > 1.0)
-                ? diff.hpMultiplier()
-                : 1.0;
+        ScalingEngine.ScalingResult result = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                idStr,
+                tier,
+                vanillaHp,
+                vanillaAtk,
+                band,
+                SagaBenchmarkResolver.current(),
+                profile,
+                dimId,
+                party.aggregatedPower(),
+                party.effectivePartyCount(),
+                party.anyParticipantLacksFirstKill(),
+                party.maxActiveFormMultiplier(),
+                uncapped
+        ));
 
-        double tierMaxHpMult;
-        if (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB) {
-            tierMaxHpMult = Math.max(DmzScalingConfig.getMobMaxHpMult(), DmzScalingConfig.getMobHardMaxHpMult());
-        } else if (uncappedBossMode) {
-            tierMaxHpMult = safeMaxHpMult;
-        } else {
-            double rawTierCap = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
-                    ? DmzScalingConfig.getBossMaxHpMult()
-                    : DmzScalingConfig.getMinibossMaxHpMult();
-            tierMaxHpMult = Math.min(safeMaxHpMult, rawTierCap * diffHpFactor);
-        }
+        DmzScalingHelpers.ComputedScaling scaling = result.scaling();
 
-        DmzScalingHelpers.ComputedScaling scaling = (tier == DmzScalingHelpers.ScalingTier.VANILLA_MOB)
-                ? baseScaling
-                : DmzScalingHelpers.applyPartyHpBonus(
-                        baseScaling,
-                        sample.partyCount(),
-                        DmzScalingConfig.getPartyBonusHpPerExtraPlayer(),
-                        DmzScalingConfig.getMaxPartyHpBonusMultiplier(),
-                        tierMaxHpMult
-                );
-        if (scaling.hpMultiplier() > safeMaxHpMult) {
-            scaling = new DmzScalingHelpers.ComputedScaling(
-                    scaling.tier(),
-                    safeMaxHpMult,
-                    scaling.damageMultiplier(),
-                    scaling.bonusArmor(),
-                    scaling.bonusToughness()
-            );
+        // In dynamic/rematch modes, refine Stage 1 damage against the reference player's real DMZ Defense curve
+        double finalDmgMult = scaling.damageMultiplier();
+        if (tier != DmzScalingHelpers.ScalingTier.VANILLA_MOB
+                && !"SAGA_FIXED".equals(result.effectiveMode())
+                && party.referencePlayer() != null) {
+            double targetFrac = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS) ? 0.16 : 0.13;
+            double maxCap = uncapped ? DmzScalingHelpers.SAFE_MAX_DMG_MULTIPLIER
+                    : ((tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
+                    ? DmzScalingConfig.getBossMaxDmgMult()
+                    : DmzScalingConfig.getMinibossMaxDmgMult());
+            finalDmgMult = DmzStatsBridge.calibrateDynamicDamageAgainstDef(
+                    party.referencePlayer(), vanillaAtk, targetFrac, finalDmgMult, maxCap);
         }
 
         if (maxHpAttr != null) {
@@ -244,10 +335,9 @@ public final class VanillaScalingEvents {
             }
         }
 
-        AttributeInstance atkAttr = living.m_21051_(Attributes.f_22281_);
         if (atkAttr != null) {
-            if (scaling.damageMultiplier() > 1.001) {
-                replacePermanentModifier(atkAttr, DMG_MOD_ID, "dmzscaling_dmg", scaling.damageMultiplier() - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
+            if (finalDmgMult > 1.001) {
+                replacePermanentModifier(atkAttr, DMG_MOD_ID, "dmzscaling_dmg", finalDmgMult - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
             } else if (atkAttr.m_22111_(DMG_MOD_ID) != null) {
                 atkAttr.m_22120_(DMG_MOD_ID);
             }
@@ -265,29 +355,36 @@ public final class VanillaScalingEvents {
                 replacePermanentModifier(toughAttr, TOUGH_MOD_ID, "dmzscaling_toughness", scaling.bonusToughness(), AttributeModifier.Operation.ADDITION);
             }
         }
+        if (tier != DmzScalingHelpers.ScalingTier.VANILLA_MOB && DmzScalingConfig.isBossCombatOverhaulEnabled()) {
+            double kbRes = (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS)
+                    ? DmzScalingConfig.getBossKnockbackResistance()
+                    : DmzScalingConfig.getMinibossKnockbackResistance();
+            AttributeInstance kbAttr = living.m_21051_(Attributes.f_22278_);
+            if (kbAttr != null && kbRes > 0.01) {
+                replacePermanentModifier(kbAttr, KB_MOD_ID, "dmzscaling_kb_res", kbRes, AttributeModifier.Operation.ADDITION);
+            }
+        }
 
         CompoundTag pdata = living.getPersistentData();
+        DmzScalingHelpers.DifficultyScale diff = party.aggregatedPower().safeDifficulty();
         pdata.m_128379_(TAG_SCALED, true);
-        pdata.m_128379_(TAG_NEEDS_RESCALE, !sample.foundLoadedPlayer());
+        pdata.m_128379_(TAG_NEEDS_RESCALE, !party.foundLoadedPlayer());
         pdata.m_128359_(TAG_TIER, tier.name());
+        pdata.m_128359_(TAG_EFFECTIVE_MODE, result.effectiveMode());
+        pdata.m_128359_(TAG_SAGA_BAND, band.displayName());
         pdata.m_128347_(TAG_HP_MULT, scaling.hpMultiplier());
-        pdata.m_128347_(TAG_DMG_MULT, scaling.damageMultiplier());
-        pdata.m_128405_(TAG_SAMPLE_LVL, sample.aggregatedPower().dmzLevel());
-        pdata.m_128405_(TAG_PARTY_SIZE, Math.max(1, sample.partyCount()));
+        pdata.m_128347_(TAG_DMG_MULT, finalDmgMult);
+        pdata.m_128347_(TAG_LOCKED_FORM_FACTOR, result.lockedFormFactor());
+        pdata.m_128405_(TAG_SAMPLE_LVL, party.aggregatedPower().dmzLevel());
+        pdata.m_128405_(TAG_PARTY_SIZE, Math.max(1, party.effectivePartyCount()));
         pdata.m_128359_(TAG_DIFFICULTY_LABEL, (DmzScalingConfig.isEnableDifficultyScaling() && diff.chosen()) ? diff.label() : "");
 
-        if (forceAnnounce && sample.foundLoadedPlayer()) {
+        if (forceAnnounce && party.foundLoadedPlayer()) {
             maybeAnnounceBoss(level, living, pdata, true);
         }
-        return sample.foundLoadedPlayer();
+        return party.foundLoadedPlayer();
     }
 
-    /**
-     * O(1) fast-exit tick handler for tracked bosses/minibosses ONLY:
-     * 1. Tops off WitherBoss HP when spawn invulnerability finishes.
-     * 2. Scales EnderDragon EndCrystal healing every 10 ticks.
-     * 3. Executes lazy combat re-scaling when a loaded player approaches an unengaged boss.
-     */
     @SubscribeEvent
     public static void onLivingTick(LivingEvent.LivingTickEvent event) {
         if (TRACKED_BOSSES.isEmpty()) {
@@ -301,9 +398,9 @@ public final class VanillaScalingEvents {
             return;
         }
         CompoundTag pdata = living.getPersistentData();
-        if (isTamedOrOwned(living)) {
-            // Stop scaling/tracking once tamed while preserving any stats it already had before being tamed
+        if (EntityClassifier.isTamedOwnedOrCompanion(living)) {
             TRACKED_BOSSES.remove(living.m_20148_());
+            FlightSealManager.unregisterDomainBoss(living.m_20148_());
             pdata.m_128379_(TAG_NEEDS_RESCALE, false);
             pdata.m_128379_(TAG_COMBAT_LOCKED, true);
             return;
@@ -317,7 +414,7 @@ public final class VanillaScalingEvents {
             }
         }
 
-        // 2. Ender Dragon End Crystal scaled healing (every 10 ticks when connected to an alive EndCrystal)
+        // 2. Ender Dragon End Crystal scaled healing
         if (living instanceof EnderDragon dragon
                 && DmzScalingConfig.isScaleEnderDragonCrystalHealing()
                 && dragon.f_31086_ != null
@@ -327,8 +424,7 @@ public final class VanillaScalingEvents {
                 && dragon.m_21223_() < dragon.m_21233_()) {
             double hpMult = pdata.m_128459_(TAG_HP_MULT);
             float bonusHeal = DmzScalingHelpers.computeBonusCrystalHealPer10Ticks(
-                    hpMult,
-                    dragon.m_21233_(),
+                    hpMult, dragon.m_21233_(),
                     DmzScalingConfig.getCrystalHealScaleFactor(),
                     DmzScalingConfig.getMaxCrystalHealPercentPerSecond()
             );
@@ -337,43 +433,95 @@ public final class VanillaScalingEvents {
             }
         }
 
-        // 3. Periodic lazy combat rescale check (every 20 ticks while not yet combat-locked)
+        ResourceLocation key = EntityType.m_20613_(living.m_6095_());
+        String idStr = (key != null) ? key.toString() : "";
+
+        // 3. Keep Domain Flight Seal coordinates up to date (every 10 ticks)
+        if (living.f_19797_ % 10 == 0 && !idStr.isEmpty()) {
+            FlightSealManager.registerOrUpdateDomainBoss(living, idStr);
+        }
+
+        // 4. Vanilla Boss & Mini-Boss Combat Overhaul tick
+        if (pdata.m_128471_(TAG_SCALED)) {
+            BossCombatManager.tickBoss(level, living, idStr);
+        }
+
+        // 5. Lazy combat rescale check before combat-lock
         if (living.f_19797_ % 20 == 0
                 && DmzScalingConfig.isEnableLazyCombatRescale()
                 && !pdata.m_128471_(TAG_COMBAT_LOCKED)) {
             boolean atFullHp = !(living instanceof WitherBoss w && w.m_31502_() > 0)
                     && (living.m_21223_() >= living.m_21233_() * 0.99f);
-            if (pdata.m_128471_(TAG_NEEDS_RESCALE) || atFullHp) {
-                ResourceLocation key = EntityType.m_20613_(living.m_6095_());
-                if (key != null) {
-                    DmzScalingHelpers.ScalingTier tier = classifyEntity(living, key.toString());
-                    if (tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS || tier == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS) {
-                        if (hasLoadedPlayerWithin(level, living, 64.0)) {
-                            if (applyOrRefreshScaling(level, living, tier, false)) {
-                                pdata.m_128379_(TAG_COMBAT_LOCKED, true);
-                                maybeAnnounceBoss(level, living, pdata, false);
-                            }
-                        }
+            if ((pdata.m_128471_(TAG_NEEDS_RESCALE) || atFullHp) && !idStr.isEmpty()) {
+                DmzScalingHelpers.ScalingTier tier = EntityClassifier.classifyLiving(living, idStr);
+                if ((tier == DmzScalingHelpers.ScalingTier.VANILLA_BOSS || tier == DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS)
+                        && hasLoadedPlayerWithin(level, living, 64.0)) {
+                    if (applyOrRefreshScaling(level, living, tier, false)) {
+                        pdata.m_128379_(TAG_COMBAT_LOCKED, true);
+                        maybeAnnounceBoss(level, living, pdata, false);
                     }
                 }
             }
         }
+
+        // 6. Throttled Boss Contribution & Void Barrier HUD broadcast (every 5 ticks to active contributors)
+        if (living.f_19797_ % 5 == 0 && pdata.m_128471_(TAG_SCALED)) {
+            broadcastBossContributionHud(level, living);
+        }
     }
 
-    /**
-     * Scales WitherBoss post-charge passive regeneration (1.0 HP every 20 ticks in vanilla).
-     */
+    private static void broadcastBossContributionHud(ServerLevel level, LivingEntity boss) {
+        UUID bossUuid = boss.m_20148_();
+        if (DamageContributionTracker.global().getContributorCount(bossUuid) == 0) {
+            return;
+        }
+        List<DamageContributionTracker.PlayerContribution> list = DamageContributionTracker.global().evaluateContributions(
+                bossUuid,
+                boss.m_21233_(),
+                DmzScalingConfig.getMinFirstKillDamageShare(),
+                DmzScalingConfig.getMinHardBossHpFraction()
+        );
+        if (list.isEmpty()) {
+            return;
+        }
+        Optional<BossCombatState> stateOpt = BossCombatManager.getState(bossUuid);
+        double barrierHp = stateOpt.map(BossCombatState::getBarrierHp).orElse(0.0);
+        double barrierMax = stateOpt.map(BossCombatState::getBarrierMaxHp).orElse(0.0);
+        int barrierSecs = stateOpt.map(s -> (int) Math.ceil(s.getBarrierTicksRemaining() / 20.0)).orElse(0);
+        String bossName = boss.m_5446_().getString();
+        MinecraftServer server = level.m_7654_();
+        if (server == null) return;
+
+        double maxDistSq = 128.0 * 128.0;
+        for (DamageContributionTracker.PlayerContribution c : list) {
+            ServerPlayer sp = server.m_6846_().m_11259_(c.playerId());
+            if (sp != null && sp.m_9236_() == level && sp.m_20280_(boss) <= maxDistSq) {
+                DmzScalingNetwork.sendBossContribution(sp, new BossContributionS2C(
+                        bossUuid,
+                        bossName,
+                        boss.m_21223_(),
+                        boss.m_21233_(),
+                        c.damageDealt(),
+                        c.percentOfEffectivePool(),
+                        c.requiredPercent(),
+                        c.qualified(),
+                        c.rank(),
+                        c.totalContributors(),
+                        barrierHp,
+                        barrierMax,
+                        barrierSecs
+                ));
+            }
+        }
+    }
+
     @SubscribeEvent
     public static void onLivingHeal(LivingHealEvent event) {
         LivingEntity living = event.getEntity();
         if (!(living instanceof WitherBoss wither) || living.m_9236_().m_5776_()) {
             return;
         }
-        if (!DmzScalingConfig.isScaleWitherPassiveRegen() || wither.m_31502_() > 0) {
-            return;
-        }
-        // Vanilla WitherBoss.customServerAiStep calls this.heal(1.0F) every 20 ticks
-        if (event.getAmount() > 1.05f) {
+        if (!DmzScalingConfig.isScaleWitherPassiveRegen() || wither.m_31502_() > 0 || event.getAmount() > 1.05f) {
             return;
         }
         CompoundTag pdata = wither.getPersistentData();
@@ -382,9 +530,7 @@ public final class VanillaScalingEvents {
         }
         double hpMult = pdata.m_128459_(TAG_HP_MULT);
         float scaledHeal = DmzScalingHelpers.computeScaledWitherPassiveHeal(
-                event.getAmount(),
-                hpMult,
-                wither.m_21233_(),
+                event.getAmount(), hpMult, wither.m_21233_(),
                 DmzScalingConfig.getWitherRegenScaleFactor(),
                 DmzScalingConfig.getMaxWitherRegenPercentPerSecond()
         );
@@ -394,10 +540,10 @@ public final class VanillaScalingEvents {
     }
 
     /**
-     * STAGE 1 (EventPriority.HIGHEST — runs BEFORE DragonMineZ CombatEvent.onLivingHurt @ HIGH):
-     * Scales the raw outgoing attack of scaled mobs/minibosses/bosses so DragonMineZ's DEF,
-     * blocking, parry, speed dodge, and evasion operate naturally on the real scaled attack.
-     * Also triggers lazy combat rescale if a boss is hit or attacks before being locked.
+     * STAGE 1 (LivingHurtEvent @ HIGHEST):
+     * - Player -> Tracked Boss: lock & announce, mid-fight co-op join HP adjustment, mid-fight form dampener,
+     *   Ender Dragon Void Barrier & phase clamping, Cataclysm pre-damage capture.
+     * - Scaled Entity -> Victim: pre-DEF outgoing damage scaling.
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingHurtPreDefense(LivingHurtEvent event) {
@@ -411,12 +557,37 @@ public final class VanillaScalingEvents {
         }
         Entity attacker = source.m_7639_();
 
-        // If a player hits an un-locked boss/miniboss first, lock & announce its scaling
-        if (attacker instanceof Player && TRACKED_BOSSES.contains(victim.m_20148_())) {
-            if (isTamedOrOwned(victim)) {
-                TRACKED_BOSSES.remove(victim.m_20148_());
-            } else {
-                lockAndAnnounceOnFirstCombat(level, victim);
+        // Player (or player projectile/summon) hitting a tracked Boss/Mini-Boss
+        LivingEntity parentBoss = BossCombatManager.resolveParentBoss((Entity) victim);
+        if (parentBoss != null && TRACKED_BOSSES.contains(parentBoss.m_20148_())) {
+            UUID contributorId = DamageContributionTracker.resolveAttributablePlayer(
+                    source, DmzScalingConfig.isCompanionDamageCountsForFirstKill());
+            if (contributorId != null) {
+                if (EntityClassifier.isTamedOwnedOrCompanion(parentBoss)) {
+                    TRACKED_BOSSES.remove(parentBoss.m_20148_());
+                } else {
+                    lockAndAnnounceOnFirstCombat(level, parentBoss);
+                    handleMidFightCoopJoin(level, parentBoss, contributorId);
+
+                    float incoming = event.getAmount();
+                    // Apply mid-fight excess transformation dampener (prevents boss Max HP from jumping!)
+                    if (attacker instanceof ServerPlayer sp) {
+                        incoming = applyMidFightFormDampener(parentBoss, sp, incoming);
+                    }
+                    // Route Ender Dragon Void Barrier / Phase clamping & Wither anti-kite tracking
+                    incoming = BossCombatManager.onTrackedBossHurt(
+                            level, parentBoss, source, incoming, DamageContributionTracker.global());
+
+                    parentBoss.getPersistentData().m_128350_(TAG_LAST_PLAYER_HIT_PRE, incoming);
+                    if (incoming <= 0.0f) {
+                        event.setAmount(0.0f);
+                        event.setCanceled(true);
+                        return;
+                    }
+                    if (incoming != event.getAmount()) {
+                        event.setAmount(incoming);
+                    }
+                }
             }
         }
 
@@ -425,7 +596,7 @@ public final class VanillaScalingEvents {
         if (!(attacker instanceof LivingEntity livingAttacker)) {
             return;
         }
-        if (isTamedOrOwned(livingAttacker)) {
+        if (EntityClassifier.isTamedOwnedOrCompanion(livingAttacker)) {
             TRACKED_BOSSES.remove(livingAttacker.m_20148_());
             return;
         }
@@ -457,11 +628,76 @@ public final class VanillaScalingEvents {
         }
     }
 
+    private static float applyMidFightFormDampener(LivingEntity boss, ServerPlayer attacker, float incoming) {
+        CompoundTag pdata = boss.getPersistentData();
+        String effMode = pdata.m_128461_(TAG_EFFECTIVE_MODE);
+        double lockedFactor = Math.max(1.0, pdata.m_128459_(TAG_LOCKED_FORM_FACTOR));
+        double curFormMult = DmzStatsBridge.readActiveFormMultiplier(attacker);
+        double curFactor = 1.0;
+        if ("SAGA_FIXED".equals(effMode)) {
+            if (DmzScalingConfig.isFixedBossFormBalanceEnabled()) {
+                curFactor = TransformationBalance.computeFixedModeFormFactor(
+                        curFormMult,
+                        DmzScalingConfig.getFixedBossFormThreshold(),
+                        DmzScalingConfig.getTransformationBalanceExponent(),
+                        DmzScalingConfig.getFixedBossFormWeight(),
+                        DmzScalingConfig.getMaxTransformationScaleFactor()
+                );
+            }
+        } else if (DmzScalingConfig.isTransformationBalanceEnabled()) {
+            curFactor = TransformationBalance.computeSublinearFormFactor(
+                    curFormMult,
+                    DmzScalingConfig.getTransformationBalanceExponent(),
+                    DmzScalingConfig.getTransformationBalanceWeight(),
+                    DmzScalingConfig.getMaxTransformationScaleFactor()
+            );
+        }
+        float damp = TransformationBalance.computeMidFightExcessDampener(lockedFactor, curFactor);
+        return (damp < 0.999f) ? incoming * damp : incoming;
+    }
+
+    private static void handleMidFightCoopJoin(ServerLevel level, LivingEntity boss, UUID contributorId) {
+        if (!DmzScalingConfig.isDynamicCoopJoinScaling() || DmzScalingConfig.getPartyBonusHpPerExtraPlayer() <= 0.0) {
+            return;
+        }
+        CompoundTag pdata = boss.getPersistentData();
+        if (!pdata.m_128471_(TAG_SCALED)) {
+            return;
+        }
+        int recordedParty = Math.max(1, pdata.m_128451_(TAG_PARTY_SIZE));
+        int currentContributors = DamageContributionTracker.global().getContributorCount(boss.m_20148_());
+        boolean alreadyKnown = DamageContributionTracker.global().getContributorUuids(boss.m_20148_()).contains(contributorId);
+        int newPartyCount = alreadyKnown ? currentContributors : (currentContributors + 1);
+        if (newPartyCount <= recordedParty) {
+            return;
+        }
+        double bonusPer = DmzScalingConfig.getPartyBonusHpPerExtraPlayer();
+        double maxBonus = Math.max(1.0, DmzScalingConfig.getMaxPartyHpBonusMultiplier());
+        double oldFactor = DmzScalingHelpers.clamp(1.0 + (recordedParty - 1) * bonusPer, 1.0, maxBonus);
+        double newFactor = DmzScalingHelpers.clamp(1.0 + (newPartyCount - 1) * bonusPer, 1.0, maxBonus);
+        if (newFactor <= oldFactor + 1.0e-4) {
+            pdata.m_128405_(TAG_PARTY_SIZE, newPartyCount);
+            return;
+        }
+        AttributeInstance maxHpAttr = boss.m_21051_(Attributes.f_22276_);
+        if (maxHpAttr == null) return;
+
+        float oldMax = boss.m_21233_();
+        float oldCur = boss.m_21223_();
+        double oldHpMult = Math.max(1.0, pdata.m_128459_(TAG_HP_MULT));
+        double vanillaHp = Math.max(1.0, maxHpAttr.m_22115_());
+        double newHpMult = Math.min(DmzScalingHelpers.SAFE_MAX_ENTITY_HP / vanillaHp, oldHpMult * (newFactor / oldFactor));
+
+        replacePermanentModifier(maxHpAttr, HP_MOD_ID, "dmzscaling_hp", newHpMult - 1.0, AttributeModifier.Operation.MULTIPLY_BASE);
+        float newMax = boss.m_21233_();
+        boss.m_21153_(ScalingEngine.computeMidFightCoopJoinNewHealth(oldCur, oldMax, newMax));
+        pdata.m_128347_(TAG_HP_MULT, newHpMult);
+        pdata.m_128405_(TAG_PARTY_SIZE, newPartyCount);
+    }
+
     /**
-     * STAGE 2 (LivingDamageEvent @ EventPriority.HIGH — runs AFTER DragonMineZ DEF & Armor,
-     * and BEFORE DMZ's LOWEST final damage listeners):
-     * Enforces the per-hit soft cap (or lower DoT soft cap for Dragon Breath / AreaEffectCloud)
-     * as a fraction of the victim player's Max HP so glass-cannon builds are never unfairly 1-shot.
+     * STAGE 2 (LivingDamageEvent @ HIGH): Enforces per-player Post-DEF soft cap with
+     * under-leveled Saga danger bypass on SAGA_FIXED bosses.
      */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onLivingDamagePostDefense(LivingDamageEvent event) {
@@ -474,7 +710,7 @@ public final class VanillaScalingEvents {
             return;
         }
         Entity attacker = source.m_7639_();
-        if (!(attacker instanceof LivingEntity livingAttacker) || isTamedOrOwned(livingAttacker)) {
+        if (!(attacker instanceof LivingEntity livingAttacker) || EntityClassifier.isTamedOwnedOrCompanion(livingAttacker)) {
             return;
         }
         CompoundTag pdata = livingAttacker.getPersistentData();
@@ -498,14 +734,162 @@ public final class VanillaScalingEvents {
         victim.getPersistentData().m_128473_(TAG_LAST_RAW_DMG);
         double dmgMult = Math.max(1.0, pdata.m_128459_(TAG_DMG_MULT));
         float fallbackFloor = (float) (event.getAmount() / dmgMult);
-        float capped = DmzScalingHelpers.applyPostDefenseSoftCap(
+        boolean allowUnderleveledBypass = "SAGA_FIXED".equals(pdata.m_128461_(TAG_EFFECTIVE_MODE));
+
+        float capped = DefCalibrationMath.applyStage2SoftCap(
                 event.getAmount(),
                 rawFloor > 0.0f ? rawFloor : fallbackFloor,
                 victim.m_21233_(),
-                maxHitPct
+                maxHitPct,
+                allowUnderleveledBypass,
+                DmzScalingConfig.getUnderleveledSoftCapBypassRatio()
         );
         if (capped != event.getAmount()) {
             event.setAmount(capped);
+        }
+    }
+
+    /**
+     * Records actual overkill-clamped player damage contribution on tracked Bosses/Mini-Bosses
+     * and runs the active Cataclysm damage_cap guard.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onTrackedBossDamagedFinal(LivingDamageEvent event) {
+        if (event.isCanceled() || event.getAmount() <= 0.0f) {
+            return;
+        }
+        LivingEntity victim = event.getEntity();
+        if (victim.m_9236_().m_5776_() || !(victim.m_9236_() instanceof ServerLevel level)) {
+            return;
+        }
+        LivingEntity parentBoss = BossCombatManager.resolveParentBoss((Entity) victim);
+        if (parentBoss == null || !TRACKED_BOSSES.contains(parentBoss.m_20148_())) {
+            return;
+        }
+        UUID contributorId = DamageContributionTracker.resolveAttributablePlayer(
+                event.getSource(), DmzScalingConfig.isCompanionDamageCountsForFirstKill());
+        if (contributorId == null) {
+            return;
+        }
+
+        // Overkill-clamped contribution recording
+        DamageContributionTracker.global().recordDamage(
+                parentBoss.m_20148_(),
+                contributorId,
+                event.getAmount(),
+                parentBoss.m_21223_()
+        );
+
+        // Cataclysm active damage_cap guard
+        ResourceLocation key = EntityType.m_20613_(parentBoss.m_6095_());
+        String idStr = (key != null) ? key.toString() : "";
+        float preDmg = parentBoss.getPersistentData().m_128457_(TAG_LAST_PLAYER_HIT_PRE);
+        parentBoss.getPersistentData().m_128473_(TAG_LAST_PLAYER_HIT_PRE);
+        if (isSevereCataclysmDamageClamp(idStr, preDmg, event.getAmount())) {
+            int hits = CATACLYSM_CLAMP_HITS.merge(parentBoss.m_20148_(), 1, Integer::sum);
+            if (hits >= 3 && WARNED_CATACLYSM_CAP.compareAndSet(false, true)) {
+                DmzScalingMod.LOGGER.warn(
+                        "[DMZ Scaling] Cataclysm boss '{}' appears severely damage-capped ({} -> {} dmg). Raise/disable damage_cap & dps_cap in config/cataclysm-common.toml!",
+                        idStr, Math.round(preDmg), Math.round(event.getAmount())
+                );
+                MinecraftServer server = level.m_7654_();
+                ServerPlayer sp = (server != null) ? server.m_6846_().m_11259_(contributorId) : null;
+                if (sp != null) {
+                    sp.m_213846_(Component.m_237113_(
+                            "§6[DMZ Scaling] §eCataclysm boss damage appears capped in §fconfig/cataclysm-common.toml §e(damage_cap / dps_cap). Raise or disable it for scaled DMZ HP!"
+                    ));
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLivingDeath(LivingDeathEvent event) {
+        LivingEntity dead = event.getEntity();
+        if (dead.m_9236_().m_5776_() || !(dead.m_9236_() instanceof ServerLevel level)) {
+            return;
+        }
+        UUID uuid = dead.m_20148_();
+        CompoundTag pdata = dead.getPersistentData();
+
+        // Modest TP reward for scaled Apotheosis invaders
+        if (pdata.m_128471_(APOTH_BOSS_TAG) && pdata.m_128471_(ApotheosisInvaderScaler.TAG_APOTH_SCALED)) {
+            if (event.getSource() != null && event.getSource().m_7639_() instanceof ServerPlayer killer) {
+                TpRewardManager.grantFlatModestTp(killer, dead.m_21233_());
+            }
+            return;
+        }
+
+        if (!TRACKED_BOSSES.remove(uuid)) {
+            return;
+        }
+        CATACLYSM_CLAMP_HITS.remove(uuid);
+        FlightSealManager.unregisterDomainBoss(uuid);
+        BossCombatManager.remove(uuid);
+
+        if (!pdata.m_128471_(TAG_SCALED)) {
+            DamageContributionTracker.global().clearBoss(uuid);
+            return;
+        }
+
+        ResourceLocation key = EntityType.m_20613_(dead.m_6095_());
+        String idStr = (key != null) ? key.toString() : "";
+        DmzScalingHelpers.ScalingTier tier = parseTierSafe(pdata.m_128461_(TAG_TIER));
+        List<TpRewardManager.KillRewardOutcome> outcomes =
+                TpRewardManager.handleScaledBossDeath(level, dead, idStr, tier, dead.m_21233_());
+
+        MinecraftServer server = level.m_7654_();
+        if (server == null) {
+            return;
+        }
+        String bossName = dead.m_5446_().getString();
+        boolean isSealBoss = FlightSealManager.ENDER_DRAGON_ID.equalsIgnoreCase(idStr) || FlightSealManager.isDomainSealBoss(idStr);
+
+        for (TpRewardManager.KillRewardOutcome out : outcomes) {
+            ServerPlayer sp = server.m_6846_().m_11259_(out.playerId());
+            if (sp == null) continue;
+
+            if (!out.qualified()) {
+                int dealtPct = (int) Math.round(out.damagePercent() * 100.0);
+                int reqPct = (int) Math.round(out.requiredPercent() * 100.0);
+                DmzScalingNetwork.sendBossNotify(sp, new BossNotifyS2C(
+                        BossNotifyS2C.NotifyType.INSUFFICIENT_CONTRIBUTION,
+                        bossName,
+                        "Contribution too low (" + dealtPct + "% / " + reqPct + "%)",
+                        "No First-Kill unlock or TP granted",
+                        ""
+                ));
+                continue;
+            }
+
+            if (out.newlyUnlockedFirstKill() && isSealBoss) {
+                FlightSealManager.SealEvaluation updated = FlightSealManager.evaluateForPlayer(sp);
+                FlightSealManager.setLastEvaluation(sp.m_20148_(), updated);
+                DmzScalingNetwork.sendFlightSealState(sp,
+                        new FlightSealStateS2C(updated.type(), updated.bossDisplayName(), updated.dimensionId()));
+                String sub = FlightSealManager.ENDER_DRAGON_ID.equalsIgnoreCase(idStr)
+                        ? "The End — Ki Flight Unlocked!"
+                        : (bossName + " Domain — Ki Flight Unlocked!");
+                DmzScalingNetwork.sendBossNotify(sp, new BossNotifyS2C(
+                        BossNotifyS2C.NotifyType.SEAL_BROKEN,
+                        "Flight Seal Broken",
+                        sub,
+                        "",
+                        ""
+                ));
+            }
+
+            if (out.tpGranted() > 0) {
+                String tpStr = "+" + DmzScalingHelpers.formatCompact(out.tpGranted()) + " TP";
+                String sub = out.newlyUnlockedFirstKill() ? (bossName + " • First Clear!") : bossName;
+                DmzScalingNetwork.sendBossNotify(sp, new BossNotifyS2C(
+                        BossNotifyS2C.NotifyType.TP_REWARD,
+                        tpStr,
+                        sub,
+                        "",
+                        ""
+                ));
+            }
         }
     }
 
@@ -517,7 +901,7 @@ public final class VanillaScalingEvents {
         if (DmzScalingConfig.isEnableLazyCombatRescale() && pdata.m_128471_(TAG_NEEDS_RESCALE)) {
             ResourceLocation key = EntityType.m_20613_(boss.m_6095_());
             if (key != null) {
-                DmzScalingHelpers.ScalingTier tier = classifyEntity(boss, key.toString());
+                DmzScalingHelpers.ScalingTier tier = EntityClassifier.classifyLiving(boss, key.toString());
                 if (tier != DmzScalingHelpers.ScalingTier.NONE) {
                     applyOrRefreshScaling(level, boss, tier, false);
                 }
@@ -536,26 +920,25 @@ public final class VanillaScalingEvents {
         }
         pdata.m_128379_(TAG_ANNOUNCED, true);
 
-        double hpMult = pdata.m_128459_(TAG_HP_MULT);
-        double dmgMult = pdata.m_128459_(TAG_DMG_MULT);
-        int sampleLvl = Math.max(1, pdata.m_128451_(TAG_SAMPLE_LVL));
-        int partySize = Math.max(1, pdata.m_128451_(TAG_PARTY_SIZE));
-        String diffLabel = pdata.m_128461_(TAG_DIFFICULTY_LABEL);
-        String diffSegment = (diffLabel != null && !diffLabel.isBlank() && !"Normal".equalsIgnoreCase(diffLabel))
-                ? " | " + diffLabel
-                : "";
-        int maxHp = Math.round(boss.m_21233_());
         String bossName = boss.m_5446_().getString();
+        String hpFormatted = DmzScalingHelpers.formatCompact(boss.m_21233_()) + " HP";
+        String bandLabel = pdata.m_128461_(TAG_SAGA_BAND);
+        String mode = pdata.m_128461_(TAG_EFFECTIVE_MODE);
+        String modeTag = "DYNAMIC_REMATCH".equals(mode) ? "Rematch" : (bandLabel.isEmpty() ? "Boss" : bandLabel);
+        String diffLabel = pdata.m_128461_(TAG_DIFFICULTY_LABEL);
+        String extra = (diffLabel != null && !diffLabel.isBlank() && !"Normal".equalsIgnoreCase(diffLabel)) ? diffLabel : "";
 
-        String msg = String.format(
-                "§5[DMZ Scaling] §d%s §7-> §c%,d HP §8(x%.1f HP | x%.1f DMG | DMZ Lv.%d%s | %dP)",
-                bossName, maxHp, hpMult, dmgMult, sampleLvl, diffSegment, partySize
+        BossNotifyS2C packet = new BossNotifyS2C(
+                BossNotifyS2C.NotifyType.BOSS_ENCOUNTER,
+                bossName,
+                hpFormatted + " • " + modeTag,
+                "",
+                extra
         );
-        Component comp = Component.m_237113_(msg);
         double rangeSq = 96.0 * 96.0;
         for (ServerPlayer sp : level.m_6907_()) {
             if (sp.m_6084_() && sp.m_20280_(boss) <= rangeSq) {
-                sp.m_5661_(comp, true);
+                DmzScalingNetwork.sendBossNotify(sp, packet);
             }
         }
     }
@@ -565,15 +948,11 @@ public final class VanillaScalingEvents {
         return "mob".equals(msgId) || "sting".equals(msgId);
     }
 
-    public static DmzScalingHelpers.ScalingTier classifyEntity(LivingEntity living, String idStr) {
-        return DmzScalingHelpers.classifyEntityId(idStr, living instanceof Enemy);
-    }
-
     private static boolean hasLoadedPlayerWithin(ServerLevel level, LivingEntity entity, double range) {
         double maxSq = range * range;
         for (ServerPlayer sp : level.m_6907_()) {
             if (sp.m_6084_() && !sp.m_5833_() && sp.m_20280_(entity) <= maxSq) {
-                if (readLoadedDmzBasePower(sp) != null) {
+                if (DmzStatsBridge.readLoadedPlayerDiagnostics(sp) != null) {
                     return true;
                 }
             }
@@ -581,360 +960,11 @@ public final class VanillaScalingEvents {
         return false;
     }
 
-    public record PartySample(
-            DmzScalingHelpers.PlayerBasePower aggregatedPower,
-            int partyCount,
-            boolean foundLoadedPlayer
-    ) {
-    }
-
-    public static PartySample samplePartyBasePower(
-            ServerLevel level,
-            LivingEntity entity,
-            double maxScanRange,
-            double partyRange,
-            boolean fallbackAnyInDimension
-    ) {
-        List<ServerPlayer> players = level.m_6907_();
-        if (players.isEmpty()) {
-            return new PartySample(DmzScalingHelpers.PlayerBasePower.VANILLA_DEFAULT, 1, false);
-        }
-        double maxDistSq = maxScanRange * maxScanRange;
-        double partyDistSq = partyRange * partyRange;
-
-        ServerPlayer nearest = null;
-        DmzScalingHelpers.PlayerBasePower nearestPower = null;
-        double bestDistSq = Double.MAX_VALUE;
-
-        List<DmzScalingHelpers.PlayerBasePower> partyPowers = new ArrayList<>();
-        DmzScalingHelpers.PlayerBasePower strongestFallback = null;
-        int strongestLvl = -1;
-
-        for (ServerPlayer sp : players) {
-            if (!sp.m_6084_() || sp.m_5833_()) {
-                continue;
-            }
-            DmzScalingHelpers.PlayerBasePower p = readLoadedDmzBasePower(sp);
-            if (p == null) {
-                continue;
-            }
-            double distSq = sp.m_20280_(entity);
-            if (distSq <= maxDistSq && distSq < bestDistSq) {
-                bestDistSq = distSq;
-                nearest = sp;
-                nearestPower = p;
-            }
-            if (distSq <= partyDistSq) {
-                partyPowers.add(p);
-            }
-            if (fallbackAnyInDimension && p.dmzLevel() > strongestLvl) {
-                strongestLvl = p.dmzLevel();
-                strongestFallback = p;
-            }
-        }
-
-        if (!partyPowers.isEmpty()) {
-            // Ensure nearest player is at index 0 for NEAREST mode
-            if (nearestPower != null) {
-                partyPowers.remove(nearestPower);
-                partyPowers.add(0, nearestPower);
-            }
-            DmzScalingHelpers.PlayerBasePower agg = DmzScalingHelpers.aggregatePartyPower(
-                    partyPowers,
-                    DmzScalingConfig.getPartyScalingMode()
-            );
-            return new PartySample(agg, partyPowers.size(), true);
-        }
-
-        if (nearest != null && nearestPower != null) {
-            return new PartySample(nearestPower, 1, true);
-        }
-        if (strongestFallback != null) {
-            return new PartySample(strongestFallback, 1, true);
-        }
-        return new PartySample(DmzScalingHelpers.PlayerBasePower.VANILLA_DEFAULT, 1, false);
-    }
-
-    public static DmzScalingHelpers.PlayerBasePower readDmzBasePower(ServerPlayer player) {
-        DmzScalingHelpers.PlayerBasePower loaded = readLoadedDmzBasePower(player);
-        return (loaded != null) ? loaded : DmzScalingHelpers.PlayerBasePower.VANILLA_DEFAULT;
-    }
-
-    public static DmzScalingHelpers.PlayerBasePower readLoadedDmzBasePower(ServerPlayer player) {
-        DmzScalingHelpers.PlayerPowerDiagnostics diag = readLoadedPlayerDiagnostics(player);
-        return (diag != null) ? diag.power() : null;
-    }
-
-    public static DmzScalingHelpers.PlayerPowerDiagnostics readPlayerDiagnostics(ServerPlayer player) {
-        if (player == null) {
-            return DmzScalingHelpers.PlayerPowerDiagnostics.defaultDiagnostics();
-        }
-        DmzScalingHelpers.PlayerPowerDiagnostics loaded = readLoadedPlayerDiagnostics(player);
-        return (loaded != null) ? loaded : DmzScalingHelpers.PlayerPowerDiagnostics.defaultDiagnostics();
-    }
-
-    public static DmzScalingHelpers.PlayerPowerDiagnostics readLoadedPlayerDiagnostics(ServerPlayer player) {
-        if (player == null) {
-            return null;
-        }
+    private static DmzScalingHelpers.ScalingTier parseTierSafe(String name) {
         try {
-            StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
-            boolean overhaulDetected = DmzScalingHelpers.isDmzRevampLoaded();
-            boolean sparkingDetected = DmzScalingHelpers.isDmzSparkingLoaded();
-            boolean ultraDetected = DmzScalingHelpers.isDmzUltraLoaded();
-            boolean ignoreStrikeAsSpeed = DmzScalingHelpers.shouldIgnoreStrikeAsSpeed(overhaulDetected);
-            boolean uncappedMode = DmzScalingHelpers.isEffectiveUncappedBossMode(overhaulDetected, sparkingDetected, ultraDetected);
-
-            DmzScalingHelpers.PlayerDataState dataState;
-            if (data == null) {
-                dataState = DmzScalingHelpers.PlayerDataState.NOT_CREATED;
-            } else {
-                boolean hasCreatedChar = (data.getStatus() != null) && data.getStatus().isHasCreatedCharacter();
-                boolean diffChosen = (data.getPlayerQuestData() != null) && data.getPlayerQuestData().isDifficultyChosen();
-                dataState = DmzScalingHelpers.classifyPlayerDataState(
-                        data.isDataLoaded(),
-                        hasCreatedChar,
-                        diffChosen,
-                        data.getLevel(),
-                        data.getMaxHealth()
-                );
-            }
-
-            // Always read both Story & DMZ Ultra difficulty layers (even before DMZ character creation)
-            DmzScalingHelpers.DifficultyBreakdown diffBreakdown = readPlayerDifficultyBreakdown(player, data);
-            DmzScalingHelpers.DifficultyScale difficulty = diffBreakdown.safeEffective();
-
-            if (data == null || !dataState.isReadyForScaling()) {
-                if (!difficulty.chosen()) {
-                    return null;
-                }
-                DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, difficulty);
-                return new DmzScalingHelpers.PlayerPowerDiagnostics(
-                        power,
-                        100,
-                        4.0,
-                        0.0,
-                        0.0,
-                        overhaulDetected,
-                        sparkingDetected,
-                        ultraDetected,
-                        ignoreStrikeAsSpeed,
-                        uncappedMode,
-                        dataState,
-                        diffBreakdown
-                );
-            }
-
-            int dmzLevel = Math.max(1, data.getLevel());
-            double baseMaxHp = Math.max(20.0, data.getMaxHealth());
-            int powerRelease = (data.getResources() != null) ? data.getResources().getPowerRelease() : 100;
-
-            double rawMelee = data.getMeleeDamageNoMultipliers();
-            double rawStrike = ignoreStrikeAsSpeed ? 0.0 : data.getStrikeDamageNoForms();
-            double rawKi = data.getKiDamageNoForms();
-
-            double normMelee = DmzScalingHelpers.normalizeForPowerRelease(rawMelee, powerRelease, 1.0);
-            double normStrike = ignoreStrikeAsSpeed ? 0.0 : DmzScalingHelpers.normalizeForPowerRelease(rawStrike, powerRelease, 0.0);
-            double normKi = DmzScalingHelpers.normalizeForPowerRelease(rawKi, powerRelease, 0.0);
-            double baseOffense = DmzScalingHelpers.computeBaseOffense(
-                    rawMelee,
-                    rawStrike,
-                    rawKi,
-                    powerRelease,
-                    ignoreStrikeAsSpeed
-            );
-            DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(
-                    dmzLevel,
-                    baseMaxHp,
-                    baseOffense,
-                    difficulty
-            );
-            return new DmzScalingHelpers.PlayerPowerDiagnostics(
-                    power,
-                    powerRelease,
-                    normMelee,
-                    normStrike,
-                    normKi,
-                    overhaulDetected,
-                    sparkingDetected,
-                    ultraDetected,
-                    ignoreStrikeAsSpeed,
-                    uncappedMode,
-                    dataState,
-                    diffBreakdown
-            );
-        } catch (Throwable t) {
-            warnOnce(WARNED_PLAYER_DIAG_ERROR, "Failed to read player DMZ diagnostics", t);
-            return null;
-        }
-    }
-
-    public static DmzScalingHelpers.DifficultyScale readPlayerDifficulty(ServerPlayer player, StatsData data) {
-        return readPlayerDifficultyBreakdown(player, data).safeEffective();
-    }
-
-    public static DmzScalingHelpers.DifficultyBreakdown readPlayerDifficultyBreakdown(ServerPlayer player, StatsData data) {
-        try {
-            PlayerQuestData questData = (data != null) ? data.getPlayerQuestData() : null;
-            boolean storyChosen = (questData != null) && questData.isDifficultyChosen();
-            Difficulty storyDiff = (storyChosen && questData.getDifficulty() != null)
-                    ? questData.getDifficulty()
-                    : Difficulty.NORMAL;
-            double storyHp = storyChosen ? storyDiff.hpMultiplier() : 1.0;
-            double storyDmg = storyChosen ? storyDiff.damageMultiplier() : 1.0;
-            double hardHp = Difficulty.HARD.hpMultiplier();
-            double hardDmg = Difficulty.HARD.damageMultiplier();
-
-            // Always read DMZ Ultra independently of Story difficulty state
-            UltraDifficultyBridge.UltraTierReading ultra = UltraDifficultyBridge.readCurrentTier(player);
-            double prestigeMult = (DmzScalingConfig.isIncludeOverhaulPrestigeDifficulty() && data != null)
-                    ? OverhaulPrestigeBridge.readMultiplier(data)
-                    : 1.0;
-
-            return DmzScalingHelpers.evaluateDualDifficulty(
-                    storyChosen,
-                    storyDiff.name(),
-                    storyHp,
-                    storyDmg,
-                    hardHp,
-                    hardDmg,
-                    ultra.above(),
-                    ultra.id(),
-                    ultra.health(),
-                    ultra.damage(),
-                    DmzScalingConfig.getDualDifficultyMode(),
-                    prestigeMult
-            );
-        } catch (Throwable t) {
-            warnOnce(WARNED_DIFFICULTY_READ_ERROR, "Failed to read player difficulty", t);
-            return DmzScalingHelpers.DifficultyBreakdown.UNSELECTED;
-        }
-    }
-
-    /**
-     * Zero-dependency cached reflection bridge for DMZ Ultra's optional Beyond Hard tiers
-     * (com.dmzultra.diffplus.Difficulty.current(Player) -> Difficulty$Tier).
-     * Compatible with both DMZ Ultra 0.6.x and 0.7.0+.
-     */
-    private static final class UltraDifficultyBridge {
-        private record UltraTierReading(boolean above, String id, double health, double damage) {
-            static final UltraTierReading NONE = new UltraTierReading(false, "standard", 1.0, 1.0);
-        }
-
-        private static volatile boolean initialized = false;
-        private static volatile boolean available = false;
-        private static Method currentMethod;
-        private static Method aboveMethod;
-        private static Field idField;
-        private static Field healthField;
-        private static Field damageField;
-
-        private static void ensureInit() {
-            if (initialized) {
-                return;
-            }
-            synchronized (UltraDifficultyBridge.class) {
-                if (initialized) {
-                    return;
-                }
-                try {
-                    ModList mods = ModList.get();
-                    if (mods != null && mods.isLoaded("dmzultra")) {
-                        Class<?> diffClass = Class.forName("com.dmzultra.diffplus.Difficulty");
-                        Class<?> tierClass = Class.forName("com.dmzultra.diffplus.Difficulty$Tier");
-                        currentMethod = diffClass.getMethod("current", Player.class);
-                        aboveMethod = tierClass.getMethod("above");
-                        idField = tierClass.getField("id");
-                        healthField = tierClass.getField("health");
-                        damageField = tierClass.getField("damage");
-                        available = true;
-                    }
-                } catch (Throwable t) {
-                    available = false;
-                    warnOnce(WARNED_ULTRA_INIT_ERROR, "Failed to initialize DMZ Ultra difficulty bridge", t);
-                }
-                initialized = true;
-            }
-        }
-
-        static UltraTierReading readCurrentTier(ServerPlayer player) {
-            if (player == null) {
-                return UltraTierReading.NONE;
-            }
-            ensureInit();
-            if (!available) {
-                return UltraTierReading.NONE;
-            }
-            try {
-                Object tier = currentMethod.invoke(null, player);
-                if (tier == null) {
-                    return UltraTierReading.NONE;
-                }
-                boolean above = Boolean.TRUE.equals(aboveMethod.invoke(tier));
-                if (!above) {
-                    return UltraTierReading.NONE;
-                }
-                String id = String.valueOf(idField.get(tier));
-                double hp = healthField.getDouble(tier);
-                double dmg = damageField.getDouble(tier);
-                return new UltraTierReading(true, id, hp, dmg);
-            } catch (Throwable t) {
-                warnOnce(WARNED_ULTRA_READ_ERROR, "Failed to read DMZ Ultra difficulty tier", t);
-                return UltraTierReading.NONE;
-            }
-        }
-    }
-
-    /**
-     * Zero-dependency cached reflection bridge for DMZ: OVERHAUL's optional Prestige difficulty multiplier
-     * (com.dmzrevamp.revamp.prestige.PrestigeSystem.storyDifficultyMultiplier(StatsData)).
-     */
-    private static final class OverhaulPrestigeBridge {
-        private static volatile boolean initialized = false;
-        private static volatile boolean available = false;
-        private static Method storyDiffMultMethod;
-
-        private static void ensureInit() {
-            if (initialized) {
-                return;
-            }
-            synchronized (OverhaulPrestigeBridge.class) {
-                if (initialized) {
-                    return;
-                }
-                try {
-                    if (DmzScalingHelpers.isDmzRevampLoaded()) {
-                        Class<?> prestigeClass = Class.forName("com.dmzrevamp.revamp.prestige.PrestigeSystem");
-                        storyDiffMultMethod = prestigeClass.getMethod("storyDifficultyMultiplier", StatsData.class);
-                        available = true;
-                    }
-                } catch (Throwable t) {
-                    available = false;
-                    warnOnce(WARNED_PRESTIGE_INIT_ERROR, "Failed to initialize DMZ Overhaul Prestige difficulty bridge", t);
-                }
-                initialized = true;
-            }
-        }
-
-        static double readMultiplier(StatsData data) {
-            if (data == null) {
-                return 1.0;
-            }
-            ensureInit();
-            if (!available) {
-                return 1.0;
-            }
-            try {
-                Object res = storyDiffMultMethod.invoke(null, data);
-                if (res instanceof Number num) {
-                    double val = num.doubleValue();
-                    return (Double.isFinite(val) && val > 1.0) ? val : 1.0;
-                }
-                return 1.0;
-            } catch (Throwable t) {
-                warnOnce(WARNED_PRESTIGE_READ_ERROR, "Failed to read DMZ Overhaul Prestige difficulty multiplier", t);
-                return 1.0;
-            }
+            return DmzScalingHelpers.ScalingTier.valueOf(name);
+        } catch (Exception ignored) {
+            return DmzScalingHelpers.ScalingTier.VANILLA_BOSS;
         }
     }
 

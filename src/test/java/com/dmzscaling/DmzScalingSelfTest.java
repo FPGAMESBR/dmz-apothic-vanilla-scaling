@@ -1014,6 +1014,14 @@ public final class DmzScalingSelfTest {
         assertTrue("Ancient Apotheosis invader scales higher HP than Rare invader",
                 invAncient.hpMultiplier() > invRare.hpMultiplier() && invRare.hpMultiplier() >= 1.0);
 
+        // === v2.0 Task 9: Event Orchestration Helpers & Cataclysm Cap Guard ===
+        assertTrue("Cataclysm severe damage clamp detected (pre 5000 -> post 25)",
+                VanillaScalingEvents.isSevereCataclysmDamageClamp("cataclysm:ignis", 5000.0f, 25.0f));
+        assertFalse("Normal non-Cataclysm boss does not trigger Cataclysm clamp warning",
+                VanillaScalingEvents.isSevereCataclysmDamageClamp("minecraft:ender_dragon", 5000.0f, 25.0f));
+        assertFalse("Uncapped Cataclysm hit (pre 5000 -> post 4200) does not trigger warning",
+                VanillaScalingEvents.isSevereCataclysmDamageClamp("cataclysm:ignis", 5000.0f, 4200.0f));
+
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
 }
