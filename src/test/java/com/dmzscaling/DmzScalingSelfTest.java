@@ -5,12 +5,15 @@ import com.dmzscaling.config.DmzScalingClientConfig;
 import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.config.PresetManager;
 import com.dmzscaling.mixin.DmzScalingMixinPlugin;
+import com.dmzscaling.scaling.DefCalibrationMath;
 import com.dmzscaling.scaling.EntityClassifier;
 import com.dmzscaling.scaling.EntityProfile;
 import com.dmzscaling.scaling.ProfileRegistry;
 import com.dmzscaling.scaling.SagaBand;
 import com.dmzscaling.scaling.SagaBenchmarkResolver;
 import com.dmzscaling.scaling.SagaBenchmarks;
+import com.dmzscaling.scaling.ScalingEngine;
+import com.dmzscaling.scaling.TransformationBalance;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
@@ -704,6 +707,80 @@ public final class DmzScalingSelfTest {
         assertNear("ProfileRegistry entity hpMultiplier == 1.5", customProf.hpMultiplier(), 1.5, 0.001);
         assertNear("ProfileRegistry dimension HP override == 1.25", ProfileRegistry.getDimensionHpMultiplier("minecraft:the_nether"), 1.25, 0.001);
         ProfileRegistry.clearAndLoadFromJsonMap(Map.of());
+
+        // === v2.0 Task 3: Dual Progression Engine, Transformation Balance & DEF Calibration (Review Focus #3) ===
+        DmzScalingHelpers.PlayerBasePower pWeak20 = new DmzScalingHelpers.PlayerBasePower(20, 80.0, 12.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        DmzScalingHelpers.PlayerBasePower pVet500 = new DmzScalingHelpers.PlayerBasePower(500, 15000.0, 6000.0, diffHard);
+        DmzScalingHelpers.PlayerBasePower aggWeak = ScalingEngine.aggregatePartyPower(List.of(pVet500, pWeak20), "WEAKEST");
+        assertTrue("WEAKEST party mode picks Lv.20 player", aggWeak.dmzLevel() == 20);
+        assertNear("WEAKEST party mode keeps weaker player difficulty", aggWeak.safeDifficulty().hpMultiplier(), 1.0, 0.001);
+
+        // SAGA_FIXED at Level 1: Ender Dragon MUST stay at Buu-start Saga HP (180K Pure DMZ / 425K Revamp)
+        SagaBenchmarks pureFallback = SagaBenchmarks.defaultFallback(false);
+        SagaBenchmarks revampFallback = SagaBenchmarks.defaultFallback(true);
+        DmzScalingHelpers.PlayerBasePower lv1Normal = new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        ScalingEngine.ScalingResult dragonLv1Fixed = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                lv1Normal, 1, true, 1.0, false, "SAGA_FIXED"
+        ));
+        assertNear("SAGA_FIXED Ender Dragon Lv.1 Normal = 180K HP", dragonLv1Fixed.targetHp(), 180_000.0, 10.0);
+
+        ScalingEngine.ScalingResult dragonLv1Hard = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, diffHard), 1, true, 1.0, false, "SAGA_FIXED"
+        ));
+        assertNear("SAGA_FIXED Ender Dragon Lv.1 Hard (2x) = 360K HP", dragonLv1Hard.targetHp(), 360_000.0, 10.0);
+
+        ScalingEngine.ScalingResult dragonRevampFixed = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, revampFallback, EntityProfile.NONE, "minecraft:the_end",
+                lv1Normal, 1, true, 1.0, true, "SAGA_FIXED"
+        ));
+        assertNear("SAGA_FIXED Ender Dragon with Revamp = 425K HP", dragonRevampFixed.targetHp(), 425_000.0, 10.0);
+
+        // SAGA_THEN_DYNAMIC co-op precedence: if ANY participant lacks first-kill -> SAGA_FIXED; else dynamic rematch >= floor
+        DmzScalingHelpers.PlayerBasePower endgameVet = new DmzScalingHelpers.PlayerBasePower(1000, 100_000.0, 40_000.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        ScalingEngine.ScalingResult coopFirstKill = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                endgameVet, 2, true, 1.0, true, "SAGA_THEN_DYNAMIC"
+        ));
+        assertTrue("Co-op with 1st-kill newcomer stays SAGA_FIXED", "SAGA_FIXED".equals(coopFirstKill.effectiveMode()));
+
+        ScalingEngine.ScalingResult soloRematch = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                endgameVet, 1, false, 1.0, true, "SAGA_THEN_DYNAMIC"
+        ));
+        assertTrue("Rematch switches to DYNAMIC_REMATCH", "DYNAMIC_REMATCH".equals(soloRematch.effectiveMode()));
+        assertTrue("Rematch scales dynamically above Saga floor (40k * 45 = 1.8M > 180k)", soloRematch.targetHp() > 1_500_000.0);
+
+        // Light Sublinear Transformation Balance & Mid-Fight Dampener (Review Focus #3)
+        assertNear("Form 1.0x -> 1.00x", TransformationBalance.computeSublinearFormFactor(1.0, 0.45, 0.35, 3.0), 1.0, 0.001);
+        assertNear("Form 2.0x (SSJ1) -> 1.35x", TransformationBalance.computeSublinearFormFactor(2.0, 0.45, 0.35, 3.0), 1.35, 0.01);
+        double f20 = TransformationBalance.computeSublinearFormFactor(20.0, 0.45, 0.35, 3.0);
+        assertTrue("Form 20.0x -> ~2.32x (between 2.2 and 2.5)", f20 > 2.2 && f20 < 2.5);
+        assertNear("Fixed mode threshold 3.0 leaves SSJ2 (2.5x) untouched",
+                TransformationBalance.computeFixedModeFormFactor(2.5, 3.0, 0.45, 0.20, 3.0), 1.0, 0.001);
+        assertTrue("Fixed mode dampens 20x Sparking form above threshold",
+                TransformationBalance.computeFixedModeFormFactor(20.0, 3.0, 0.45, 0.20, 3.0) > 1.3);
+        float damp = TransformationBalance.computeMidFightExcessDampener(1.0, f20);
+        assertNear("Mid-fight transform dampener == locked/current", damp, 1.0 / f20, 0.01);
+
+        // DEF-Aware binary search & Stage 2 under-leveled danger guard (Review Focus #3)
+        double solvedRaw = DefCalibrationMath.solvePreMitigationRawDamage(
+                1000.0, 10.0, 100_000.0, raw -> Math.max(1.0, raw * 0.25 - 500.0));
+        assertNear("DEF binary search solves raw ~= 6000 for post-DEF 1000", solvedRaw, 6000.0, 60.0);
+        float lethalLv1 = DefCalibrationMath.applyStage2SoftCap(5000.0f, 10.0f, 20.0f, 0.28, true, 4.0);
+        assertNear("Lv.1 player vs Buu boss bypasses soft cap (lethal 5000 dmg)", lethalLv1, 5000.0f, 0.01);
+        float guardedSage = DefCalibrationMath.applyStage2SoftCap(9000.0f, 10.0f, 25000.0f, 0.28, true, 4.0);
+        assertNear("Saga-tier player (25K HP) protected by 28% soft cap (7000 dmg)", guardedSage, 7000.0f, 0.01);
+
+        // Mid-fight co-op join HP-ratio preservation
+        assertNear("Mid-fight co-op join keeps 80% HP bar ratio",
+                ScalingEngine.computeMidFightCoopJoinNewHealth(144_000f, 180_000f, 243_000f), 194_400f, 1.0);
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

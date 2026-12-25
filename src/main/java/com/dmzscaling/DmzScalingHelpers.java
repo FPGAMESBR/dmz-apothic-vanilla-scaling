@@ -692,6 +692,10 @@ public final class DmzScalingHelpers {
         return isModLoadedSafe(DMZ_ULTRA_MOD_ID);
     }
 
+    public static boolean isDmzNoeaLoaded() {
+        return isModLoadedSafe("noeabosses");
+    }
+
     private static boolean isModLoadedSafe(String modId) {
         try {
             ModList list = ModList.get();
@@ -712,6 +716,10 @@ public final class DmzScalingHelpers {
     }
 
     public static boolean isEffectiveUncappedBossMode(boolean revampLoaded, boolean sparkingLoaded, boolean ultraLoaded) {
+        return isEffectiveUncappedBossMode(revampLoaded, sparkingLoaded, ultraLoaded, isDmzNoeaLoaded());
+    }
+
+    public static boolean isEffectiveUncappedBossMode(boolean revampLoaded, boolean sparkingLoaded, boolean ultraLoaded, boolean noeaLoaded) {
         if (isEffectiveOverhaulUncappedMode(revampLoaded)) {
             return true;
         }
@@ -720,13 +728,18 @@ public final class DmzScalingHelpers {
                 && DmzScalingConfig.isUncappedBossScalingWithSparking()) {
             return true;
         }
-        return ultraLoaded
+        if (ultraLoaded
                 && DmzScalingConfig.isAutoDetectDmzUltra()
-                && DmzScalingConfig.isUncappedBossScalingWithUltra();
+                && DmzScalingConfig.isUncappedBossScalingWithUltra()) {
+            return true;
+        }
+        return noeaLoaded
+                && DmzScalingConfig.isAutoDetectDmzNoea()
+                && DmzScalingConfig.isUncappedBossScalingWithNoea();
     }
 
     public static boolean isEffectiveUncappedBossMode() {
-        return isEffectiveUncappedBossMode(isDmzRevampLoaded(), isDmzSparkingLoaded(), isDmzUltraLoaded());
+        return isEffectiveUncappedBossMode(isDmzRevampLoaded(), isDmzSparkingLoaded(), isDmzUltraLoaded(), isDmzNoeaLoaded());
     }
 
     /**
