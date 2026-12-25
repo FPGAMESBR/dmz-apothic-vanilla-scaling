@@ -6,7 +6,7 @@ import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.scaling.EntityProfile;
 import com.dmzscaling.scaling.ProfileRegistry;
 import com.dragonminez.common.network.NetworkHandler;
-import com.dragonminez.common.network.S2C.StatsSyncS2C;
+import com.dragonminez.common.network.S2C.ProgressionSyncS2C;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
@@ -292,10 +292,16 @@ public final class FlightSealManager {
             if (data.getSkills().isSkillActive("fly")) {
                 data.getSkills().setSkillActive("fly", false);
                 player.f_19789_ = 0.0f;
+                // Replicate DMZ FlyStatusHandler.disableFlight exactly so mayfly/flying never desyncs jumping
+                if (!player.m_7500_() && !player.m_5833_()) {
+                    player.m_150110_().f_35936_ = false; // mayfly
+                    player.m_150110_().f_35935_ = false; // flying
+                    player.m_6885_();                    // onUpdateAbilities
+                }
                 if (!player.m_20096_()) {
                     player.m_7292_(new MobEffectInstance(MobEffects.f_19591_, 60, 0, true, false, false));
                 }
-                NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(player), player);
+                NetworkHandler.sendToTrackingEntityAndSelf(new ProgressionSyncS2C(player), player);
                 sendThrottledDenyHint(player, eval);
             }
         } catch (Throwable t) {
