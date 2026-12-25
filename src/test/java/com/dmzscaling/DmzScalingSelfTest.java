@@ -1050,6 +1050,18 @@ public final class DmzScalingSelfTest {
                 worldScopeFk.markFirstKill(playerB, "minecraft:wither", "PER_PLAYER")
                         && worldScopeFk.markFirstKill(playerA, "minecraft:wither", "PER_PLAYER"));
 
+        // Fix #3: Power Release == 0% must NOT collapse Base Offense to 4.0 (fall back to getMax*Damage / totalMult)
+        assertNear("0% Power Release base melee recovers full 480.0 offense from getMaxMeleeDamage",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 480.0, 1.0, 0, 1.0), 480.0, 0.01);
+        assertNear("0% Power Release transformed melee (3x form) strips form back to 480.0",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 1438.0, 3.0, 0, 1.0), 480.0, 0.01);
+        assertNear("0% Power Release Ki (2x form) strips form back to 450.0",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(0.0, 900.0, 2.0, 0, 0.0), 450.0, 0.01);
+        assertNear("50% Power Release normalizes rawNoForms cleanly to 480.0",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(240.5, 480.0, 1.0, 50, 1.0), 480.0, 0.01);
+        assertNear("Debuffed totalMult (<1.0) never inflates base offense",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 200.0, 0.5, 0, 1.0), 200.0, 0.01);
+
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
 }

@@ -195,7 +195,7 @@ public final class DmzScalingCommands {
                         + "§7Addons: %s §8| §7Mode: §b%s §8| §7Party: §b%s\n"
                         + "§7Live Sagas (%s): §e%s (%s HP) §8-> §d%s (%s HP, End %s)\n"
                         + "§7Difficulty: %s\n"
-                        + "§7Player: §eLv.%d §8| §cBaseHP %.0f §8| §6Offense %.1f §8| §dForm x%.2f §8| §aFirst-Kills: %d\n"
+                        + "§7Player: §eLv.%d §8| §cBaseHP %.0f §8| §6Offense %.1f §8(Rel %d%%) | §dForm x%.2f §8| §aFirst-Kills: %d\n"
                         + "§7Flight Seal: %s §8| §7Combat Rework: %s §8| §7TP Rewards: %s\n"
                         + "§7- §aHostile Mob (20 HP): §f%s HP §8(x%.2f [HardCap %.1fx])\n"
                         + "§7- §bWither (Penultimate): §f%s HP §8(%s)\n"
@@ -207,7 +207,7 @@ public final class DmzScalingCommands {
                 bench.finalSagaId(), DmzScalingHelpers.formatCompact(bench.finalStartHp()),
                 DmzScalingHelpers.formatCompact(bench.finalEndHp()),
                 effDiff,
-                power.dmzLevel(), power.baseMaxHp(), power.baseOffense(), activeForm, fkCount,
+                power.dmzLevel(), power.baseMaxHp(), power.baseOffense(), diag.powerReleasePercent(), activeForm, fkCount,
                 DmzScalingConfig.isFlightSealEnabled() ? "§aON" : "§7OFF",
                 DmzScalingConfig.isBossCombatOverhaulEnabled() ? "§aON" : "§7OFF",
                 DmzScalingConfig.isTpRewardsEnabled() ? "§aON" : "§7OFF",

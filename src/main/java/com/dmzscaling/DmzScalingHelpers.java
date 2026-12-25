@@ -763,6 +763,34 @@ public final class DmzScalingHelpers {
     }
 
     /**
+     * Resolves untransformed 100%-release base damage safely even when the player's
+     * current Power Release is 0% (powered down / resting).
+     * - When powerRelease > 0: normalizes the form-free reading (rawNoForms) back to 100% release.
+     * - Also evaluates maxWithForms (which DMZ always computes at 100% release) stripped of active
+     *   multipliers so 0% Power Release or Overhaul getMaxKiDamage() hooks never collapse Offense to 4.0.
+     */
+    public static double resolveBaseDamageAtFullRelease(
+            double rawNoForms,
+            double maxWithForms,
+            double totalMultiplier,
+            int powerReleasePercent,
+            double unscaledBaseAttr
+    ) {
+        double base = Math.max(0.0, unscaledBaseAttr);
+        double fromRelease = (powerReleasePercent > 0)
+                ? normalizeForPowerRelease(rawNoForms, powerReleasePercent, base)
+                : 0.0;
+        double safeMult = (Double.isFinite(totalMultiplier) && totalMultiplier > 1.0) ? totalMultiplier : 1.0;
+        double fromMax = (Double.isFinite(maxWithForms) && maxWithForms > base)
+                ? base + ((maxWithForms - base) / safeMult)
+                : Math.max(0.0, Double.isFinite(maxWithForms) ? maxWithForms : 0.0);
+        if (powerReleasePercent <= 0) {
+            return fromMax;
+        }
+        return Math.max(fromRelease, fromMax);
+    }
+
+    /**
      * Computes untransformed BASE offense at 100% Power Release.
      * When DMZ: OVERHAUL (dmzrevamp) is active, ignores rawStrike because Overhaul repurposes
      * getStrikeDamageNoForms() into Speed (SPD).

@@ -107,11 +107,21 @@ public final class DmzStatsBridge {
             double rawStrike = ignoreStrikeAsSpeed ? 0.0 : data.getStrikeDamageNoForms();
             double rawKi = data.getKiDamageNoForms();
 
-            double normMelee = DmzScalingHelpers.normalizeForPowerRelease(rawMelee, powerRelease, 1.0);
-            double normStrike = ignoreStrikeAsSpeed ? 0.0 : DmzScalingHelpers.normalizeForPowerRelease(rawStrike, powerRelease, 0.0);
-            double normKi = DmzScalingHelpers.normalizeForPowerRelease(rawKi, powerRelease, 0.0);
-            double baseOffense = DmzScalingHelpers.computeBaseOffense(
-                    rawMelee, rawStrike, rawKi, powerRelease, ignoreStrikeAsSpeed);
+            double maxMelee = data.getMaxMeleeDamage();
+            double maxStrike = ignoreStrikeAsSpeed ? 0.0 : data.getMaxStrikeDamage();
+            double maxKi = data.getMaxKiDamage();
+
+            double strTotalMult = sanitizeMult(data.getTotalMultiplier("STR"));
+            double pwrTotalMult = sanitizeMult(data.getTotalMultiplier("PWR"));
+            double skpTotalMult = ignoreStrikeAsSpeed ? 1.0 : Math.max(strTotalMult, sanitizeMult(data.getTotalMultiplier("SKP")));
+
+            double normMelee = DmzScalingHelpers.resolveBaseDamageAtFullRelease(
+                    rawMelee, maxMelee, strTotalMult, powerRelease, 1.0);
+            double normStrike = ignoreStrikeAsSpeed ? 0.0 : DmzScalingHelpers.resolveBaseDamageAtFullRelease(
+                    rawStrike, maxStrike, skpTotalMult, powerRelease, 0.0);
+            double normKi = DmzScalingHelpers.resolveBaseDamageAtFullRelease(
+                    rawKi, maxKi, pwrTotalMult, powerRelease, 0.0);
+            double baseOffense = Math.max(4.0, Math.max(normMelee, Math.max(normStrike, normKi)));
 
             DmzScalingHelpers.PlayerBasePower power = new DmzScalingHelpers.PlayerBasePower(
                     dmzLevel, baseMaxHp, baseOffense, difficulty);
