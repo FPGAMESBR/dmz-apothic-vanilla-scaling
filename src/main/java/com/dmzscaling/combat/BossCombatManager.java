@@ -55,6 +55,7 @@ public final class BossCombatManager {
 
     public static void clearAll() {
         STATES.clear();
+        EnderDragonController.clearCrystalBarriers();
     }
 
     public static LivingEntity resolveParentBoss(LivingEntity victim) {

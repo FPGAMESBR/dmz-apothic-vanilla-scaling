@@ -1,8 +1,15 @@
 package com.dmzscaling.combat;
 
+import com.dmzscaling.DmzScalingHelpers;
 import com.dmzscaling.compat.NoeaCompatBridge;
 import com.dmzscaling.config.DmzScalingConfig;
+import com.dragonminez.common.init.entities.ki.AbstractKiProjectile;
+import com.dragonminez.common.init.entities.ki.KiBlastEntity;
+import com.dragonminez.common.init.entities.ki.KiExplosionEntity;
+import com.dragonminez.common.init.entities.ki.KiLaserEntity;
+import com.dragonminez.common.init.entities.ki.KiWaveEntity;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -10,14 +17,23 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.projectile.DragonFireball;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Terrain-safe 3-phase Ender Dragon combat overhaul:
  * - Phase clamping at 60% & 25% HP with an End-of-Saga Void Barrier attached directly to the Dragon
  *   (zero hardcoded pillar crystal spawns -> 100% compatible with End arena mods/datapacks).
+ * - End Crystal Void Barrier aura & DMZ Ki Attack shatter support (Ki Blasts, Waves, Lasers, Explosions
+ *   can chip and shatter vanilla End Crystals with a live floating barrier HP bar!).
  * - Fan Dragon Barrage fireballs with light target velocity lead.
  * - Telegraphed Void Wing Slam perch punish.
  */
@@ -27,6 +43,9 @@ public final class EnderDragonController {
     public static final double PHASE_2_THRESHOLD = 0.60;
     public static final double PHASE_3_THRESHOLD = 0.25;
     public static final float STAGGER_VULNERABILITY_MULT = 1.25f;
+
+    private static final Map<UUID, Double> CRYSTAL_BARRIER_HP = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> KI_HIT_COOLDOWN_TICK = new ConcurrentHashMap<>();
 
     public record BarrierHitOutcome(
             float hpDamageToDragon,
@@ -40,8 +59,13 @@ public final class EnderDragonController {
     private EnderDragonController() {
     }
 
+    public static void clearCrystalBarriers() {
+        CRYSTAL_BARRIER_HP.clear();
+        KI_HIT_COOLDOWN_TICK.clear();
+    }
+
     /**
-     * End-of-Saga Void Barrier HP calibration:
+     * End-of-Saga Void Barrier HP calibration for the Ender Dragon itself:
      * Unbreakable within 12s by a player at the Dragon's own tier (start of Final Saga),
      * shatterable in ~3-6 hits by a player who completed the Final Saga (Kid Buu / Revamp end tier).
      */
@@ -49,6 +73,44 @@ public final class EnderDragonController {
         double safeDragon = Math.max(200.0, dragonScaledMaxHp);
         double safeEnd = Math.max(safeDragon, finalSagaEndHp);
         return Math.max(safeDragon * 0.50, safeEnd * 0.28);
+    }
+
+    /**
+     * Calibrates each End Crystal's Ki-breakable Void Barrier HP (1.5% of Dragon HP, clamped 250..25,000)
+     * so Saga-tier Ki blasts/beams break crystals cleanly in 1-3 hits while weaker attacks visibly chip the shield.
+     */
+    public static double computeEndCrystalBarrierHp(double dragonScaledMaxHp) {
+        double safeDragon = Math.max(200.0, dragonScaledMaxHp);
+        return DmzScalingHelpers.clamp(safeDragon * 0.015, 250.0, 25_000.0);
+    }
+
+    /**
+     * Pure-Java squared distance from point P to line segment A-B (used for Ki Wave / Laser vs End Crystal collision).
+     */
+    public static double distancePointToSegmentSq(
+            double px, double py, double pz,
+            double ax, double ay, double az,
+            double bx, double by, double bz
+    ) {
+        double abx = bx - ax;
+        double aby = by - ay;
+        double abz = bz - az;
+        double apx = px - ax;
+        double apy = py - ay;
+        double apz = pz - az;
+        double abLenSq = abx * abx + aby * aby + abz * abz;
+        if (abLenSq <= 1.0e-9) {
+            return apx * apx + apy * apy + apz * apz;
+        }
+        double t = (apx * abx + apy * aby + apz * abz) / abLenSq;
+        t = Math.max(0.0, Math.min(1.0, t));
+        double cx = ax + abx * t;
+        double cy = ay + aby * t;
+        double cz = az + abz * t;
+        double dx = px - cx;
+        double dy = py - cy;
+        double dz = pz - cz;
+        return dx * dx + dy * dy + dz * dz;
     }
 
     /**
@@ -113,6 +175,11 @@ public final class EnderDragonController {
                     8, 2.8, 1.8, 2.8, 0.02);
         }
 
+        // End Crystal Void Barrier visuals & DMZ Ki Attack shatter support
+        if (dragon.f_19797_ % 2 == 0) {
+            tickEndCrystalKiBarriers(level, dragon);
+        }
+
         ServerPlayer target = BossCombatManager.findNearestTarget(level, dragon, 96.0);
         if (target == null) {
             state.setPerchProximityTicks(0);
@@ -154,6 +221,147 @@ public final class EnderDragonController {
             fireDragonBarrage(level, dragon, target, count);
             state.setPrimaryCooldownTicks(state.getPhase() >= 3 ? 110 : (state.getPhase() == 2 ? 140 : 180));
         }
+    }
+
+    /**
+     * Gives existing End Crystals a subtle Void Barrier aura and allows DMZ Ki attacks
+     * (Ki Blasts, Waves, Lasers, Explosions) to chip and shatter them cleanly.
+     */
+    private static void tickEndCrystalKiBarriers(ServerLevel level, EnderDragon dragon) {
+        AABB arena = dragon.m_20191_().m_82400_(140.0);
+        List<EndCrystal> crystals = level.m_45976_(EndCrystal.class, arena);
+        if (crystals.isEmpty()) {
+            return;
+        }
+
+        double maxBarrier = computeEndCrystalBarrierHp(dragon.m_21233_());
+        boolean emitAura = (dragon.f_19797_ % 8 == 0);
+        if (emitAura) {
+            for (EndCrystal crystal : crystals) {
+                if (!crystal.m_6084_()) continue;
+                level.m_8767_(ParticleTypes.f_123799_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                        4, 0.75, 0.75, 0.75, 0.02);
+                level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.1, crystal.m_20189_(),
+                        1, 0.65, 0.65, 0.65, 0.01);
+            }
+        }
+
+        List<AbstractKiProjectile> kiProjectiles = level.m_45976_(AbstractKiProjectile.class, arena);
+        if (kiProjectiles.isEmpty()) {
+            return;
+        }
+
+        long nowTick = level.m_46467_();
+        for (AbstractKiProjectile proj : kiProjectiles) {
+            if (!proj.m_6084_() || !(proj.m_19749_() instanceof ServerPlayer owner)) {
+                continue;
+            }
+            Long lastHit = KI_HIT_COOLDOWN_TICK.get(proj.m_20148_());
+            if (lastHit != null && (nowTick - lastHit) < 5L) {
+                continue;
+            }
+            double kiDamage = Math.max(15.0, proj.getKiDamage());
+            boolean isSingleHitBlast = (proj instanceof KiBlastEntity);
+
+            for (EndCrystal crystal : crystals) {
+                if (!crystal.m_6084_()) continue;
+                if (!doesKiProjectileHitCrystal(proj, crystal)) {
+                    continue;
+                }
+                KI_HIT_COOLDOWN_TICK.put(proj.m_20148_(), nowTick);
+                UUID cid = crystal.m_20148_();
+                double remaining = CRYSTAL_BARRIER_HP.getOrDefault(cid, maxBarrier) - kiDamage;
+                if (remaining <= 0.0) {
+                    CRYSTAL_BARRIER_HP.remove(cid);
+                    level.m_8767_(ParticleTypes.f_123799_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                            24, 1.2, 1.2, 1.2, 0.12);
+                    level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                            12, 1.0, 1.0, 1.0, 0.08);
+                    level.m_6263_(null, crystal.m_20185_(), crystal.m_20186_(), crystal.m_20189_(),
+                            SoundEvents.f_11913_, SoundSource.PLAYERS, 1.6f, 1.35f);
+                    crystal.m_6469_(level.m_269111_().m_269075_(owner), 10.0f);
+                    owner.m_5661_(Component.m_237113_("§d✦ Crystal Void Barrier Shattered!"), true);
+                } else {
+                    CRYSTAL_BARRIER_HP.put(cid, remaining);
+                    level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                            10, 0.85, 0.85, 0.85, 0.05);
+                    level.m_6263_(null, crystal.m_20185_(), crystal.m_20186_(), crystal.m_20189_(),
+                            SoundEvents.f_11894_, SoundSource.HOSTILE, 0.9f, 1.6f);
+                    String bar = buildMiniBar(remaining, maxBarrier);
+                    String label = "§5✦ Barrier §d" + bar + " §f" + DmzScalingHelpers.formatCompact(remaining)
+                            + "§7/§d" + DmzScalingHelpers.formatCompact(maxBarrier);
+                    crystal.m_6593_(Component.m_237113_(label));
+                    crystal.m_20340_(true);
+                    owner.m_5661_(Component.m_237113_(label), true);
+                }
+                if (isSingleHitBlast) {
+                    proj.m_146870_();
+                    break;
+                }
+            }
+        }
+        if (KI_HIT_COOLDOWN_TICK.size() > 128) {
+            KI_HIT_COOLDOWN_TICK.entrySet().removeIf(e -> (nowTick - e.getValue()) > 40L);
+        }
+    }
+
+    private static boolean doesKiProjectileHitCrystal(AbstractKiProjectile proj, EndCrystal crystal) {
+        double cx = crystal.m_20185_();
+        double cy = crystal.m_20186_() + 1.0;
+        double cz = crystal.m_20189_();
+
+        if (proj instanceof KiWaveEntity wave && wave.isFiring() && wave.getBeamLength() > 0.5f) {
+            Vec3 start = wave.m_20182_();
+            Vec3 dir = directionFromYawPitch(wave.getFixedYaw(), wave.getFixedPitch());
+            Vec3 end = start.m_82549_(dir.m_82490_(wave.getBeamLength()));
+            double r = Math.max(2.2, wave.getSize() + 1.6);
+            return distancePointToSegmentSq(cx, cy, cz,
+                    start.f_82479_, start.f_82480_, start.f_82481_,
+                    end.f_82479_, end.f_82480_, end.f_82481_) <= (r * r);
+        }
+        if (proj instanceof KiLaserEntity laser && laser.isFiring() && laser.getBeamLength() > 0.5f) {
+            Vec3 start = laser.m_20182_();
+            Vec3 dir = directionFromYawPitch(laser.getFixedYaw(), laser.getFixedPitch());
+            Vec3 end = start.m_82549_(dir.m_82490_(laser.getBeamLength()));
+            double r = Math.max(2.2, laser.getSize() + 1.6);
+            return distancePointToSegmentSq(cx, cy, cz,
+                    start.f_82479_, start.f_82480_, start.f_82481_,
+                    end.f_82479_, end.f_82480_, end.f_82481_) <= (r * r);
+        }
+        if (proj instanceof KiExplosionEntity exp) {
+            double r = Math.max(3.2, exp.getMaxRadius() + 1.0);
+            double dx = cx - exp.m_20185_();
+            double dy = cy - exp.m_20186_();
+            double dz = cz - exp.m_20189_();
+            return (dx * dx + dy * dy + dz * dz) <= (r * r);
+        }
+
+        // Standard Ki Blast / orb projectile: check segment across last-tick velocity to avoid tunneling fast blasts
+        Vec3 cur = proj.m_20182_();
+        Vec3 prev = cur.m_82546_(proj.m_20184_());
+        double r = Math.max(2.2, proj.getSize() + 1.6);
+        return distancePointToSegmentSq(cx, cy, cz,
+                prev.f_82479_, prev.f_82480_, prev.f_82481_,
+                cur.f_82479_, cur.f_82480_, cur.f_82481_) <= (r * r);
+    }
+
+    private static Vec3 directionFromYawPitch(float yawDeg, float pitchDeg) {
+        double yawRad = Math.toRadians(yawDeg);
+        double pitchRad = Math.toRadians(pitchDeg);
+        double cosPitch = Math.cos(pitchRad);
+        return new Vec3(-Math.sin(yawRad) * cosPitch, -Math.sin(pitchRad), Math.cos(yawRad) * cosPitch);
+    }
+
+    private static String buildMiniBar(double rem, double max) {
+        int slots = 8;
+        int filled = (int) Math.round(DmzScalingHelpers.clamp(rem / Math.max(1.0, max), 0.0, 1.0) * slots);
+        StringBuilder sb = new StringBuilder(slots + 2);
+        sb.append('[');
+        for (int i = 0; i < slots; i++) {
+            sb.append(i < filled ? '█' : '░');
+        }
+        sb.append(']');
+        return sb.toString();
     }
 
     public static void onPhaseTransitionEffects(ServerLevel level, EnderDragon dragon) {

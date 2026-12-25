@@ -1098,6 +1098,22 @@ public final class DmzScalingSelfTest {
         assertTrue("TOP_LEFT anchor near left edge", tl[0] == 10 && tl[1] >= 10);
         assertTrue("BOTTOM_RIGHT anchor near bottom-right corner", br[0] == 800 - 170 - 10 && br[1] > 350);
 
+        // Playtest Fix #4: Sparking/DMZ menu keys must NOT double-prefix gui.dragonminez.gui.*
+        assertFalse("Menu option key does not start with 'gui.' (DMZ/Sparking prepends gui.dragonminez.)",
+                DmzConfigMenuBridge.KEY_NOTIFICATIONS.startsWith("gui."));
+        assertTrue("Menu option key starts with 'dmzscaling.'",
+                DmzConfigMenuBridge.KEY_CARD_POSITION.startsWith("dmzscaling."));
+
+        // Playtest Fix #5: End Crystal Void Barrier HP & Ki Beam ray-segment intersection
+        assertNear("End Crystal Barrier HP on 180K Dragon = 2,700",
+                EnderDragonController.computeEndCrystalBarrierHp(180_000.0), 2_700.0, 1.0);
+        assertNear("End Crystal Barrier HP capped at 25,000 on 3.74M Dragon",
+                EnderDragonController.computeEndCrystalBarrierHp(3_740_000.0), 25_000.0, 1.0);
+        assertNear("Point directly on Ki beam segment has distanceSq == 0",
+                EnderDragonController.distancePointToSegmentSq(5.0, 10.0, 0.0, 0.0, 10.0, 0.0, 20.0, 10.0, 0.0), 0.0, 0.001);
+        assertNear("Point 2 blocks off Ki beam segment has distanceSq == 4",
+                EnderDragonController.distancePointToSegmentSq(5.0, 12.0, 0.0, 0.0, 10.0, 0.0, 20.0, 10.0, 0.0), 4.0, 0.001);
+
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
 }
