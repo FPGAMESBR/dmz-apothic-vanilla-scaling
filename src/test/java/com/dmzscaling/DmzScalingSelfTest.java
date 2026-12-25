@@ -1,5 +1,7 @@
 package com.dmzscaling;
 
+import com.dmzscaling.combat.BossCombatState;
+import com.dmzscaling.combat.EnderDragonController;
 import com.dmzscaling.compat.NoeaCompatBridge;
 import com.dmzscaling.config.DmzScalingClientConfig;
 import com.dmzscaling.config.DmzScalingConfig;
@@ -912,6 +914,48 @@ public final class DmzScalingSelfTest {
         int tpNormal = TpRewardManager.computePlayerFinalTp(rawTpBoss, 1.0, false, 2.0, 1.0, raw -> raw);
         int tpFirstKill = TpRewardManager.computePlayerFinalTp(rawTpBoss, 1.0, true, 2.0, 1.0, raw -> raw);
         assertNear("First-Kill TP bonus is 2.0x normal TP", tpFirstKill, tpNormal * 2.0, 2.0);
+
+        // === v2.0 Task 6: Vanilla Boss Combat Overhaul & Ender Dragon Void Barrier ===
+        double barrierHp = EnderDragonController.computeVoidBarrierHp(180_000.0, 770_000.0);
+        assertNear("Void Barrier HP = max(50% dragon, 28% Kid Buu 770K) = 215,600", barrierHp, 215_600.0, 1.0);
+
+        BossCombatState dState = new BossCombatState();
+        // Giant 150K burst hit on 180K/180K dragon MUST clamp at 60% (108K remaining -> 72K damage dealt) and activate Phase II barrier
+        EnderDragonController.BarrierHitOutcome p2Trigger = EnderDragonController.processDragonHit(
+                dState, 180_000f, 180_000f, 150_000f, 770_000.0, 240);
+        assertNear("Burst hit clamped at 60% HP threshold (72K dealt)", p2Trigger.hpDamageToDragon(), 72_000f, 1.0);
+        assertTrue("Phase II triggered with active Void Barrier",
+                p2Trigger.triggeredPhaseTransition() && p2Trigger.newPhase() == 2 && dState.getBarrierHp() > 200_000.0 && dState.getBarrierTicksRemaining() == 240);
+
+        // Next 30K hit while barrier is active redirects 100% into barrier (0 HP damage to dragon, 30K barrier contribution!)
+        EnderDragonController.BarrierHitOutcome shieldHit = EnderDragonController.processDragonHit(
+                dState, 108_000f, 180_000f, 30_000f, 770_000.0, 240);
+        assertNear("While Void Barrier active, Dragon HP takes 0 damage", shieldHit.hpDamageToDragon(), 0.0f, 0.001);
+        assertNear("30K damage absorbed by Void Barrier", shieldHit.damageAbsorbedByBarrier(), 30_000.0, 0.01);
+        assertFalse("Barrier not shattered yet after 30K", shieldHit.barrierShattered());
+
+        // End-of-saga player shatters remaining barrier -> stagger window 60 ticks (3s) + 1.25x vulnerability
+        EnderDragonController.BarrierHitOutcome shatter = EnderDragonController.processDragonHit(
+                dState, 108_000f, 180_000f, 250_000f, 770_000.0, 240);
+        assertTrue("Barrier shatters and grants 60-tick stagger window",
+                shatter.barrierShattered() && dState.getBarrierHp() <= 0.0 && dState.getStaggerTicksRemaining() == 60);
+        assertNear("Barrier absorption clamped to remaining barrier HP (no overkill leak)",
+                shatter.damageAbsorbedByBarrier(), 185_600.0, 1.0);
+
+        // Subsequent hit during stagger receives 1.25x bonus vulnerability
+        EnderDragonController.BarrierHitOutcome staggeredHit = EnderDragonController.processDragonHit(
+                dState, 108_000f, 180_000f, 10_000f, 770_000.0, 240);
+        assertNear("Staggered Dragon takes 1.25x damage (12,500)", staggeredHit.hpDamageToDragon(), 12_500f, 1.0);
+
+        // Phase III clamps at 25% HP (45K) and expires cleanly after 240 ticks with zero softlock
+        EnderDragonController.BarrierHitOutcome p3Trigger = EnderDragonController.processDragonHit(
+                dState, 95_500f, 180_000f, 200_000f, 770_000.0, 240);
+        assertTrue("Phase III triggered at 25% HP", p3Trigger.triggeredPhaseTransition() && p3Trigger.newPhase() == 3);
+        assertNear("Phase III burst clamped to 50,500 (leaves 45K = 25%)", p3Trigger.hpDamageToDragon(), 50_500f, 1.0);
+        for (int t = 0; t < 240; t++) {
+            dState.tickTimers();
+        }
+        assertTrue("Void Barrier auto-expires after 240 ticks (zero softlock)", dState.getBarrierHp() <= 0.0 && dState.getBarrierTicksRemaining() == 0);
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
