@@ -1,9 +1,16 @@
 package com.dmzscaling;
 
+import com.dmzscaling.compat.NoeaCompatBridge;
 import com.dmzscaling.config.DmzScalingClientConfig;
 import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.config.PresetManager;
 import com.dmzscaling.mixin.DmzScalingMixinPlugin;
+import com.dmzscaling.scaling.EntityClassifier;
+import com.dmzscaling.scaling.EntityProfile;
+import com.dmzscaling.scaling.ProfileRegistry;
+import com.dmzscaling.scaling.SagaBand;
+import com.dmzscaling.scaling.SagaBenchmarkResolver;
+import com.dmzscaling.scaling.SagaBenchmarks;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
@@ -597,6 +604,106 @@ public final class DmzScalingSelfTest {
                 PresetManager.valuesFor(PresetManager.Preset.CASUAL).sagaMultiplier(), 0.65, 0.001);
         assertTrue("Hardcore preset uses SAGA_THEN_DYNAMIC",
                 "SAGA_THEN_DYNAMIC".equals(PresetManager.valuesFor(PresetManager.Preset.HARDCORE).progressionMode()));
+
+        // === v2.0 Task 2: Live Saga Benchmark Resolver, Profiles, Auto-Detect & Noea Compat (Review Focus #2) ===
+        List<SagaBenchmarkResolver.SagaSnapshot> vanillaSnaps = List.of(
+                new SagaBenchmarkResolver.SagaSnapshot("saiyan_saga", "", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(450, 39),
+                        new SagaBenchmarkResolver.CombatQuestSample(3200, 180)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("frieza_saga", "saiyan_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(2652, 179),
+                        new SagaBenchmarkResolver.CombatQuestSample(37570, 1768)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("android_saga", "frieza_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(59500, 2400),
+                        new SagaBenchmarkResolver.CombatQuestSample(287000, 11700)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("buu_saga", "android_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(217000, 9000),
+                        new SagaBenchmarkResolver.CombatQuestSample(770000, 32400)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("movies_saga", "", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(1540000, 64800)
+                ))
+        );
+        SagaBenchmarks vanillaBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                vanillaSnaps, "CORE_DMZ_CHAIN", Set.of("movies_saga", "future_saga", "prestige_saga"), "buu_saga", "android_saga", false);
+        assertTrue("Vanilla live benchmarks resolved", vanillaBench.resolvedFromLiveRegistry());
+        assertNear("Vanilla Ender Dragon anchor = Buu start 217000", vanillaBench.finalStartHp(), 217000.0, 1.0);
+        assertNear("Vanilla Wither anchor = Android start 59500", vanillaBench.penultimateStartHp(), 59500.0, 1.0);
+        assertNear("Vanilla Final End HP = Kid Buu 770000", vanillaBench.finalEndHp(), 770000.0, 1.0);
+
+        // Revamp + Sparking: CORE_DMZ_CHAIN picks Revamp Buu (425K, ignoring 21K Goten outlier); FULL picks Sparking Superhero
+        List<SagaBenchmarkResolver.SagaSnapshot> revampSparkSnaps = List.of(
+                new SagaBenchmarkResolver.SagaSnapshot("saiyan_saga", "classic_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(1140, 318)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("frieza_saga", "saiyan_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(15000, 3200)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("android_saga", "frieza_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(137000, 33400)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("buu_saga", "android_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(425000, 131000),
+                        new SagaBenchmarkResolver.CombatQuestSample(2200000, 450000)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("gt_saga", "buu_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(1800000, 400000)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("dmzsparking_s7_superhero", "gt_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(6520000, 1500000)
+                ))
+        );
+        SagaBenchmarks revampCoreBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                revampSparkSnaps, "CORE_DMZ_CHAIN", Set.of("movies_saga", "future_saga", "prestige_saga"), "buu_saga", "android_saga", true);
+        assertNear("Revamp CORE_DMZ_CHAIN picks modified Buu 425000", revampCoreBench.finalStartHp(), 425000.0, 1.0);
+        assertNear("Revamp CORE_DMZ_CHAIN picks modified Android 137000", revampCoreBench.penultimateStartHp(), 137000.0, 1.0);
+        SagaBenchmarks fullChainBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                revampSparkSnaps, "FULL_INSTALLED_CHAIN", Set.of("movies_saga", "future_saga", "prestige_saga"), "buu_saga", "android_saga", true);
+        assertNear("FULL_INSTALLED_CHAIN anchors Final Saga to Sparking 6.52M", fullChainBench.finalStartHp(), 6520000.0, 1.0);
+
+        // Review Focus #2: Cyclic previousSaga graph and empty/talk-only sagas terminate cleanly and fall back
+        List<SagaBenchmarkResolver.SagaSnapshot> cyclicSnaps = List.of(
+                new SagaBenchmarkResolver.SagaSnapshot("a_saga", "b_saga", List.of()),
+                new SagaBenchmarkResolver.SagaSnapshot("b_saga", "a_saga", List.of())
+        );
+        SagaBenchmarks fallbackBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                cyclicSnaps, "CORE_DMZ_CHAIN", Set.of(), "buu_saga", "android_saga", false);
+        assertFalse("Cyclic talk-only sagas fall back cleanly", fallbackBench.resolvedFromLiveRegistry());
+        assertTrue("Fallback Final HP > 100000", fallbackBench.finalStartHp() > 100000.0);
+
+        // Universal #forge:bosses auto-detection & Noea/Cataclysm/Pet exclusions
+        assertTrue("Unknown mod boss tagged #forge:bosses auto-detects as VANILLA_BOSS",
+                EntityClassifier.classify("mowziesmobs:ferrous_wroughtnaut", true, true, false) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
+        assertTrue("Noea boss excluded from auto-detection",
+                EntityClassifier.classify("noeabosses:beerus_boss", true, true, false) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("DMZ Sparking boss excluded from auto-detection",
+                EntityClassifier.classify("dmzsparking:saga_beerus", true, true, false) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Cataclysm excluded when disabled even with #forge:bosses tag",
+                EntityClassifier.classify("cataclysm:ignis", true, true, false) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Tamed/Companion entity excluded even with #forge:bosses tag",
+                EntityClassifier.classify("iceandfire:fire_dragon", true, true, true) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Noea dimensions recognized",
+                NoeaCompatBridge.isNoeaDimension("noeabosses:tournament_of_power")
+                        && NoeaCompatBridge.isNoeaDimension("dmzsuper:space")
+                        && !NoeaCompatBridge.isNoeaDimension("minecraft:the_end"));
+
+        // Data-driven ProfileRegistry override test
+        Map<String, com.google.gson.JsonObject> profileJsons = new LinkedHashMap<>();
+        profileJsons.put("custom:test_boss", JsonParser.parseString(
+                "{\"entity\":\"custom:test_boss\",\"tier\":\"VANILLA_BOSS\",\"sagaBand\":\"FINAL_SAGA_START\",\"hpMultiplier\":1.5,\"damageMultiplier\":1.2,\"tpMultiplier\":2.0}"
+        ).getAsJsonObject());
+        profileJsons.put("dim_overrides", JsonParser.parseString(
+                "{\"dimensionOverrides\":{\"minecraft:the_nether\":{\"hpMultiplier\":1.25,\"damageMultiplier\":1.10}}}"
+        ).getAsJsonObject());
+        ProfileRegistry.clearAndLoadFromJsonMap(profileJsons);
+        EntityProfile customProf = ProfileRegistry.getEntityProfile("custom:test_boss").orElse(null);
+        assertTrue("ProfileRegistry loaded custom entity profile", customProf != null && customProf.sagaBand() == SagaBand.FINAL_SAGA_START);
+        assertNear("ProfileRegistry entity hpMultiplier == 1.5", customProf.hpMultiplier(), 1.5, 0.001);
+        assertNear("ProfileRegistry dimension HP override == 1.25", ProfileRegistry.getDimensionHpMultiplier("minecraft:the_nether"), 1.25, 0.001);
+        ProfileRegistry.clearAndLoadFromJsonMap(Map.of());
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
