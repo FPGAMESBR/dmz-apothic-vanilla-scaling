@@ -14,6 +14,9 @@ import com.dmzscaling.scaling.SagaBenchmarkResolver;
 import com.dmzscaling.scaling.SagaBenchmarks;
 import com.dmzscaling.scaling.ScalingEngine;
 import com.dmzscaling.scaling.TransformationBalance;
+import com.dmzscaling.seal.FirstKillProgressData;
+import com.dmzscaling.seal.FlightSealManager;
+import net.minecraft.nbt.CompoundTag;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
@@ -781,6 +784,73 @@ public final class DmzScalingSelfTest {
         // Mid-fight co-op join HP-ratio preservation
         assertNear("Mid-fight co-op join keeps 80% HP bar ratio",
                 ScalingEngine.computeMidFightCoopJoinNewHealth(144_000f, 180_000f, 243_000f), 194_400f, 1.0);
+
+        // === v2.0 Task 4: First-Kill Persistence & Per-Player DMZ Ki Flight Seal (Review Focus #4) ===
+        java.util.UUID playerA = java.util.UUID.fromString("00000000-0000-0000-0000-000000000001");
+        java.util.UUID playerB = java.util.UUID.fromString("00000000-0000-0000-0000-000000000002");
+        FirstKillProgressData fkData = new FirstKillProgressData();
+        assertTrue("First markFirstKill for playerA returns true (newly unlocked)",
+                fkData.markFirstKill(playerA, "minecraft:ender_dragon"));
+        assertFalse("Duplicate markFirstKill for playerA returns false",
+                fkData.markFirstKill(playerA, "minecraft:ender_dragon"));
+        assertTrue("PER_PLAYER scope: playerA unlocked",
+                fkData.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
+        assertFalse("PER_PLAYER scope: playerB still locked",
+                fkData.hasFirstKill(playerB, "minecraft:ender_dragon", "PER_PLAYER"));
+        assertTrue("WORLD scope: playerB unlocked when playerA defeated boss",
+                fkData.hasFirstKill(playerB, "minecraft:ender_dragon", "WORLD"));
+
+        // NBT serialization roundtrip
+        CompoundTag fkSaved = fkData.m_7176_(new CompoundTag());
+        FirstKillProgressData fkReloaded = FirstKillProgressData.load(fkSaved);
+        assertTrue("NBT reload preserves playerA first-kill",
+                fkReloaded.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
+        assertFalse("NBT reload keeps playerB locked",
+                fkReloaded.hasFirstKill(playerB, "minecraft:ender_dragon", "PER_PLAYER"));
+
+        // Review Focus #4: Dedicated-Server per-player split in The End
+        FlightSealManager.SealEvaluation endA = FlightSealManager.evaluateSeal(
+                playerA, "minecraft:the_end", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> fkReloaded.hasFirstKill(playerA, boss, "PER_PLAYER"), List.of(), 72.0, 40.0);
+        FlightSealManager.SealEvaluation endB = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:the_end", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> fkReloaded.hasFirstKill(playerB, boss, "PER_PLAYER"), List.of(), 72.0, 40.0);
+        assertTrue("Dedicated server The End: Player A (unlocked) flies freely", endA.type() == FlightSealManager.SealType.NONE);
+        assertTrue("Dedicated server The End: Player B (locked) is DIMENSION_END sealed",
+                endB.type() == FlightSealManager.SealType.DIMENSION_END && "minecraft:ender_dragon".equals(endB.bossEntityId()));
+
+        // Review Focus #4: Underground Warden at Y=-50 MUST NOT seal surface flyer at Y=+70
+        FlightSealManager.ActiveDomainBoss deepWarden = new FlightSealManager.ActiveDomainBoss(
+                java.util.UUID.randomUUID(), "minecraft:warden", "Warden", "minecraft:overworld", 0.0, -50.0, 0.0);
+        FlightSealManager.SealEvaluation wardenNearby = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:overworld", 15.0, -45.0, 15.0, false, true, "PER_PLAYER",
+                boss -> false, List.of(deepWarden), 72.0, 40.0);
+        FlightSealManager.SealEvaluation wardenSurface = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:overworld", 15.0, 70.0, 15.0, false, true, "PER_PLAYER",
+                boss -> false, List.of(deepWarden), 72.0, 40.0);
+        assertTrue("Nearby Warden seals flight (BOSS_DOMAIN)", wardenNearby.type() == FlightSealManager.SealType.BOSS_DOMAIN);
+        assertTrue("Underground Warden does NOT seal surface player 120 blocks above", wardenSurface.type() == FlightSealManager.SealType.NONE);
+
+        // Creative exemption & Noea dimension exemption & non-domain aerial dragon exemption
+        FlightSealManager.SealEvaluation creativeEnd = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:the_end", 0, 70, 0, true, true, "PER_PLAYER",
+                boss -> false, List.of(), 72.0, 40.0);
+        assertTrue("Creative/Spectator player is never sealed", creativeEnd.type() == FlightSealManager.SealType.NONE);
+        FlightSealManager.SealEvaluation noeaDim = FlightSealManager.evaluateSeal(
+                playerB, "noeabosses:tournament_of_power", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> false, List.of(new FlightSealManager.ActiveDomainBoss(
+                        java.util.UUID.randomUUID(), "minecraft:wither", "Wither", "noeabosses:tournament_of_power", 0, 70, 0)),
+                72.0, 40.0);
+        assertTrue("Noea arena dimension is never flight-sealed", noeaDim.type() == FlightSealManager.SealType.NONE);
+        FlightSealManager.SealEvaluation iceFireAerial = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:overworld", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> false, List.of(new FlightSealManager.ActiveDomainBoss(
+                        java.util.UUID.randomUUID(), "iceandfire:fire_dragon", "Fire Dragon", "minecraft:overworld", 0, 70, 0)),
+                72.0, 40.0);
+        assertTrue("Aerial Ice & Fire dragon does not emit domain flight seal", iceFireAerial.type() == FlightSealManager.SealType.NONE);
+
+        fkReloaded.resetPlayer(playerA, "all");
+        assertFalse("resetPlayer clears playerA unlocks", fkReloaded.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

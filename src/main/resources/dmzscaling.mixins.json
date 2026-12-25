@@ -6,7 +6,8 @@
   "plugin": "com.dmzscaling.mixin.DmzScalingMixinPlugin",
   "mixins": [
     "BossRegistryMixin",
-    "BossEventsMixin"
+    "BossEventsMixin",
+    "FlyToggleC2SMixin"
   ],
   "injectors": {
     "defaultRequire": 1

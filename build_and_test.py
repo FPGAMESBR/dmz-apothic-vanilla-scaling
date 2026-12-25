@@ -401,6 +401,13 @@ def verify_mixins_and_jsons(jar_path, bosses):
     assert "delayedMinibosses(net.minecraftforge.event.entity.EntityJoinLevelEvent);" in r_be.stdout
     print("      Verified BossEvents.minibosses & BossEvents.delayedMinibosses descriptors!")
 
+    r_fly = subprocess.run(
+        [JAVAP, "-s", "-p", "-cp", JAR_DMZ, "com.dragonminez.common.network.C2S.FlyToggleC2S"],
+        capture_output=True, text=True, creationflags=CNW,
+    )
+    assert "(Lcom/dragonminez/common/network/C2S/FlyToggleC2S;Lnet/minecraft/server/level/ServerPlayer;Lcom/dragonminez/common/stats/StatsData;)V" in r_fly.stdout
+    print("      Verified FlyToggleC2S.lambda$handle$0 descriptor!")
+
     r_me = subprocess.run(
         [JAVAP, "-c", "-p", "-cp", JAR_DMZ, "com.dragonminez.common.init.MainEntities"],
         capture_output=True, text=True, creationflags=CNW,
@@ -413,6 +420,7 @@ def verify_mixins_and_jsons(jar_path, bosses):
         assert "com/dmzscaling/mixin/DmzScalingMixinPlugin.class" in names
         assert "com/dmzscaling/mixin/BossRegistryMixin.class" in names
         assert "com/dmzscaling/mixin/BossEventsMixin.class" in names
+        assert "com/dmzscaling/mixin/FlyToggleC2SMixin.class" in names
         assert "com/dmzscaling/DmzScalingCommands.class" in names
         for fn in bosses:
             arc = f"data/apotheosis/bosses/dmz_extra/{fn}"
