@@ -5,6 +5,8 @@ import com.dmzscaling.client.DmzHudAdapter;
 import com.dmzscaling.client.DmzScalingClientState;
 import com.dmzscaling.combat.BossCombatState;
 import com.dmzscaling.combat.EnderDragonController;
+import com.dmzscaling.compat.ApotheosisFilter;
+import com.dmzscaling.compat.ApotheosisInvaderScaler;
 import com.dmzscaling.compat.NoeaCompatBridge;
 import com.dmzscaling.network.BossContributionS2C;
 import com.dmzscaling.network.UpdateGameplayConfigC2S;
@@ -985,6 +987,32 @@ public final class DmzScalingSelfTest {
         assertTrue("Contribution snapshot active within 3s window", DmzScalingClientState.getActiveContribution(3500L) != null);
         assertTrue("Contribution snapshot expires cleanly after 3s", DmzScalingClientState.getActiveContribution(5000L) == null);
         DmzScalingClientState.clearAll();
+
+        // === v2.0 Task 8: Apotheosis 2.0 (Conditional Sparking Pool & Dynamic Rarity Invader Scaling) ===
+        Map<ResourceLocation, JsonElement> sparkMap = new LinkedHashMap<>();
+        sparkMap.put(new ResourceLocation("apotheosis", "dmz_extra/end_cooler"),
+                JsonParser.parseString("{\"entity\":\"dragonminez:saga_cooler\",\"dimensions\":[\"minecraft:the_end\"]}"));
+        sparkMap.put(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black"),
+                JsonParser.parseString("{\"entity\":\"dmzsparking:saga_goku_black_rose\",\"dimensions\":[\"minecraft:the_end\"]}"));
+        ApotheosisFilter.pruneSparkingEntries(sparkMap, false, true);
+        assertFalse("Sparking invader pruned cleanly when dmzsparking is NOT loaded",
+                sparkMap.containsKey(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black")));
+        assertTrue("Core DMZ boss preserved when dmzsparking absent",
+                sparkMap.containsKey(new ResourceLocation("apotheosis", "dmz_extra/end_cooler")));
+
+        sparkMap.put(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black"),
+                JsonParser.parseString("{\"entity\":\"dmzsparking:saga_goku_black_rose\",\"dimensions\":[\"minecraft:the_end\"]}"));
+        ApotheosisFilter.pruneSparkingEntries(sparkMap, true, true);
+        assertTrue("Sparking invader kept when dmzsparking IS loaded and enabled",
+                sparkMap.containsKey(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black")));
+
+        assertNear("Mythic rarity weight == 2.10", ApotheosisInvaderScaler.rarityWeightFor("mythic"), 2.10, 0.001);
+        assertNear("Ancient rarity weight == 2.80", ApotheosisInvaderScaler.rarityWeightFor("ancient"), 2.80, 0.001);
+        assertNear("Unknown rarity weight falls back to 1.0", ApotheosisInvaderScaler.rarityWeightFor("unknown"), 1.0, 0.001);
+        DmzScalingHelpers.ComputedScaling invRare = ApotheosisInvaderScaler.computeInvaderScaling(250.0, pNormal, "rare", false);
+        DmzScalingHelpers.ComputedScaling invAncient = ApotheosisInvaderScaler.computeInvaderScaling(250.0, pNormal, "ancient", false);
+        assertTrue("Ancient Apotheosis invader scales higher HP than Rare invader",
+                invAncient.hpMultiplier() > invRare.hpMultiplier() && invRare.hpMultiplier() >= 1.0);
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
