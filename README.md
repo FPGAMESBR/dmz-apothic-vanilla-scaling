@@ -11,13 +11,14 @@ Complete **DragonMine Z** (`1.20.1` Forge) World Progression, Boss Combat Overha
    - **Ender Dragon** anchors to the start of the Final Core Saga (Buu Saga: ~180K–217K HP Vanilla / ~425K HP Overhaul), **Wither** to the start of the Penultimate Saga (Android Saga: ~59.5K Vanilla / ~137K Overhaul), **Warden** between them, and Vanilla/Modded Mini-Bosses to Early/Mid Saga bands — all scaled by DMZ/Ultra/Overhaul Difficulty & Party.
    - **Dual Modes:** `SAGA_FIXED` *(default)*, `SAGA_THEN_DYNAMIC` *(fixed Saga stats until First-Kill, dynamic endgame rematch scaling afterward)*, and `LEGACY_DYNAMIC`.
 
-2. **First-Kill DMZ Ki Flight Seal (`[FlightSeal]`):**
+2. **First-Kill DMZ Ki Flight Seal & Domain Ki Suppression (`[FlightSeal]`):**
    - Blocks **ONLY** DragonMine Z Ki flight (`"fly"` skill / `FlyToggleC2S`) with safe fall-free descent — **never** blocks Elytra, Flying Nimbus, or modded flight.
    - **Dimension-wide in `minecraft:the_end`** until first Ender Dragon defeat; **Cylindrical Boss Domain** (`72` blocks horizontal, `±40` blocks vertical so underground Wardens/Guardians never seal surface flyers) around selected non-aerial bosses until first defeat.
+   - **Domain Ki Suppression:** Selected bosses (**Warden** & **Twilight Forest Ur-Ghast** by default, configurable) nullify ranged DMZ Ki attacks inside their Domain until first defeat (never in The End or Creative).
    - Strictly evaluated **per player** on dedicated servers.
 
 3. **Terrain-Safe Vanilla Boss & Mini-Boss Combat Overhaul (`[BossCombatOverhaul]`):**
-   - **Ender Dragon:** 3 phases (`60%` & `25%` HP clamping), End-of-Saga **Void Barrier** attached directly to the Dragon (12s max, zero hardcoded pillar crystals — 100% compatible with *YUNG's Better End Island*, *Stellarity*, *Nullscape*, *True Ending*), fan Dragon Barrage, and telegraphed Void Wing Slam.
+   - **Ender Dragon:** 3 phases (`60%` & `25%` HP clamping), End-of-Saga **Void Barrier** attached directly to the Dragon (12s max, zero hardcoded pillar crystals — 100% compatible with *YUNG's Better End Island*, *Stellarity*, *Nullscape*, *True Ending*), **Ki-breakable End Crystal Void Barriers** (all DMZ Ki attacks including Alt+RMB quick blasts), fan Dragon Barrage, and telegraphed Void Wing Slam.
    - **Wither:** Rapid Skull Barrage (charged blue skull in Phase II), anti-kite Shadow Blink / Gravity Pull, and 50% Wither Armor Nova + escorts.
    - **Warden, Elder Guardian, Ravager, Evoker & Piglin Brute:** Chained Sonic Booms, Seismic Sculk Slam, Abyssal Lunge, Rapid Beam + Whirlpool Surge, Double Fang Ring, and anti-stunlock knockback resistance.
 
