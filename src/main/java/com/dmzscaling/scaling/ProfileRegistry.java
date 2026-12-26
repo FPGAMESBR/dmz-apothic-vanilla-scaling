@@ -73,8 +73,11 @@ public final class ProfileRegistry extends SimpleJsonResourceReloadListener {
                     Boolean flightSeal = obj.has("flightSeal") && obj.get("flightSeal").isJsonPrimitive()
                             ? obj.get("flightSeal").getAsBoolean()
                             : null;
+                    Boolean kiSuppress = obj.has("kiSuppressionDomain") && obj.get("kiSuppressionDomain").isJsonPrimitive()
+                            ? obj.get("kiSuppressionDomain").getAsBoolean()
+                            : null;
                     double tpMult = clampMult(getDouble(obj, "tpMultiplier", 1.0));
-                    loadedEntities.put(id, new EntityProfile(id, tier, band, hpMult, dmgMult, flightSeal, tpMult));
+                    loadedEntities.put(id, new EntityProfile(id, tier, band, hpMult, dmgMult, flightSeal, kiSuppress, tpMult));
                 }
             }
             if (obj.has("dimensionOverrides") && obj.get("dimensionOverrides").isJsonObject()) {
@@ -146,7 +149,13 @@ public final class ProfileRegistry extends SimpleJsonResourceReloadListener {
                 || id.equals("iceandfire:fire_dragon")
                 || id.equals("iceandfire:ice_dragon")
                 || id.equals("iceandfire:lightning_dragon")
-                || id.startsWith("born_in_chaos_v1:lord_pumpkinhead")) {
+                || id.startsWith("born_in_chaos_v1:lord_pumpkinhead")
+                || id.equals("cataclysm:ignis")
+                || id.equals("cataclysm:the_leviathan")
+                || id.equals("cataclysm:ancient_remnant")
+                || id.equals("cataclysm:maledictus")
+                || id.equals("cataclysm:scylla")
+                || id.equals("cataclysm:ender_guardian")) {
             return SagaBand.FINAL_SAGA_START;
         }
 
@@ -156,7 +165,9 @@ public final class ProfileRegistry extends SimpleJsonResourceReloadListener {
                 || id.equals("alexscaves:gum_worm")
                 || id.equals("twilightforest:hydra")
                 || id.equals("twilightforest:snow_queen")
-                || id.equals("twilightforest:ur_ghast")) {
+                || id.equals("twilightforest:ur_ghast")
+                || id.equals("cataclysm:netherite_monstrosity")
+                || id.equals("cataclysm:the_harbinger")) {
             return SagaBand.PENULTIMATE_SAGA_MID;
         }
 
@@ -164,6 +175,8 @@ public final class ProfileRegistry extends SimpleJsonResourceReloadListener {
         if (id.equals("minecraft:wither")
                 || id.equals("irons_spellbooks:fire_boss")
                 || id.equals("born_in_chaos_v1:krampus")
+                || id.equals("alexscaves:forsaken")
+                || id.equals("alexscaves:hullbreaker")
                 || id.equals("twilightforest:alpha_yeti")
                 || id.equals("twilightforest:knight_phantom")
                 || id.equals("twilightforest:minoshroom")) {

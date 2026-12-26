@@ -1148,6 +1148,16 @@ public final class DmzScalingSelfTest {
                 boss -> false, Set.of("minecraft:warden", "minecraft:ender_dragon"), List.of(wardenDom), 72.0, 40.0);
         assertFalse("The End NEVER suppresses Ki (Ki must work against Dragon & End Crystals)", supEnd.suppressed());
 
+        // Verify Ur-Ghast is included in BOTH Ki Suppression & Flight Seal defaults + Cataclysm/Alex's Caves bands
+        assertTrue("Ur-Ghast included in default Domain Ki Suppression & Flight Seal lists",
+                DmzScalingConfig.DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES.contains("twilightforest:ur_ghast")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("twilightforest:ur_ghast")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("twilightforest:naga")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("alexscaves:luxtructosaurus")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("cataclysm:ignis"));
+        assertTrue("Cataclysm Ignis defaults to FINAL_SAGA_START band",
+                ProfileRegistry.resolveDefaultBandFor("cataclysm:ignis", DmzScalingHelpers.ScalingTier.VANILLA_BOSS) == SagaBand.FINAL_SAGA_START);
+
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }
 }

@@ -12,7 +12,8 @@ public record EntityProfile(
         double hpMultiplier,
         double damageMultiplier,
         Boolean flightSealOverride,
+        Boolean kiSuppressionOverride,
         double tpMultiplier
 ) {
-    public static final EntityProfile NONE = new EntityProfile("", null, null, 1.0, 1.0, null, 1.0);
+    public static final EntityProfile NONE = new EntityProfile("", null, null, 1.0, 1.0, null, null, 1.0);
 }

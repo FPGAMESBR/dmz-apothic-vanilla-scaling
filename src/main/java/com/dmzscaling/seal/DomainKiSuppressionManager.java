@@ -2,6 +2,8 @@ package com.dmzscaling.seal;
 
 import com.dmzscaling.compat.NoeaCompatBridge;
 import com.dmzscaling.config.DmzScalingConfig;
+import com.dmzscaling.scaling.EntityProfile;
+import com.dmzscaling.scaling.ProfileRegistry;
 import com.dragonminez.common.init.entities.ki.AbstractKiProjectile;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -47,6 +49,18 @@ public final class DomainKiSuppressionManager {
         LAST_SUPPRESS_HINT_TICK.clear();
     }
 
+    public static boolean isKiSuppressionDomainBoss(String entityId, Set<String> configuredBossIds) {
+        if (entityId == null || entityId.isEmpty()) {
+            return false;
+        }
+        String lower = entityId.toLowerCase(Locale.ROOT);
+        java.util.Optional<EntityProfile> prof = ProfileRegistry.getEntityProfile(lower);
+        if (prof.isPresent() && prof.get().kiSuppressionOverride() != null) {
+            return prof.get().kiSuppressionOverride();
+        }
+        return configuredBossIds != null && configuredBossIds.contains(lower);
+    }
+
     /**
      * Pure-Java domain Ki suppression evaluator tested standalone without booting Minecraft.
      */
@@ -82,7 +96,7 @@ public final class DomainKiSuppressionManager {
             if (boss == null || !dimLower.equals(boss.dimensionId())) {
                 continue;
             }
-            if (!kiSuppressionBossIds.contains(boss.entityId())) {
+            if (!isKiSuppressionDomainBoss(boss.entityId(), kiSuppressionBossIds)) {
                 continue;
             }
             if (firstKillOnly && hasFirstKillFn != null && hasFirstKillFn.test(boss.entityId())) {

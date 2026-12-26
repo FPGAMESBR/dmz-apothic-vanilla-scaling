@@ -192,17 +192,32 @@ public final class DmzScalingConfig {
             "minecraft:warden",
             "minecraft:elder_guardian",
             "irons_spellbooks:dead_king",
+            "irons_spellbooks:fire_boss",
             "born_in_chaos_v1:lord_pumpkinhead",
             "born_in_chaos_v1:lord_pumpkinhead_withouta_horse",
+            "born_in_chaos_v1:lord_pumpkinhead_head",
+            "born_in_chaos_v1:krampus",
+            "twilightforest:naga",
             "twilightforest:lich",
             "twilightforest:minoshroom",
             "twilightforest:knight_phantom",
+            "twilightforest:ur_ghast",
             "twilightforest:snow_queen",
             "twilightforest:hydra",
-            "twilightforest:alpha_yeti"
+            "twilightforest:alpha_yeti",
+            "alexscaves:luxtructosaurus",
+            "alexscaves:forsaken",
+            "alexscaves:hullbreaker",
+            "iceandfire:gorgon",
+            "cataclysm:ignis",
+            "cataclysm:netherite_monstrosity",
+            "cataclysm:ender_guardian",
+            "cataclysm:ancient_remnant",
+            "cataclysm:maledictus"
     );
     public static final List<String> DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES = List.of(
-            "minecraft:warden"
+            "minecraft:warden",
+            "twilightforest:ur_ghast"
     );
     public static final List<String> DEFAULT_ENTITY_BLACKLIST = List.of(
             "minecraft:silverfish",
@@ -416,7 +431,7 @@ public final class DmzScalingConfig {
                 .define("domainKiSuppressionFirstKillOnly", true);
 
         DOMAIN_KI_SUPPRESSION_BOSSES = b
-                .comment("Entity IDs whose Boss Domain suppresses ranged DMZ Ki attacks (default: minecraft:warden; add any ground/dungeon boss ID as desired).")
+                .comment("Entity IDs whose Boss Domain suppresses ranged DMZ Ki attacks (default: minecraft:warden & twilightforest:ur_ghast; add any boss ID as desired).")
                 .defineList("domainKiSuppressionBosses", DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES, o -> o instanceof String && ((String) o).contains(":"));
 
         b.pop();
