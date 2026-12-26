@@ -1,5 +1,6 @@
 package com.dmzscaling;
 
+import com.dmzscaling.config.DmzScalingConfig;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -691,6 +692,10 @@ public final class DmzScalingHelpers {
         return isModLoadedSafe(DMZ_ULTRA_MOD_ID);
     }
 
+    public static boolean isDmzNoeaLoaded() {
+        return isModLoadedSafe("noeabosses");
+    }
+
     private static boolean isModLoadedSafe(String modId) {
         try {
             ModList list = ModList.get();
@@ -711,6 +716,10 @@ public final class DmzScalingHelpers {
     }
 
     public static boolean isEffectiveUncappedBossMode(boolean revampLoaded, boolean sparkingLoaded, boolean ultraLoaded) {
+        return isEffectiveUncappedBossMode(revampLoaded, sparkingLoaded, ultraLoaded, isDmzNoeaLoaded());
+    }
+
+    public static boolean isEffectiveUncappedBossMode(boolean revampLoaded, boolean sparkingLoaded, boolean ultraLoaded, boolean noeaLoaded) {
         if (isEffectiveOverhaulUncappedMode(revampLoaded)) {
             return true;
         }
@@ -719,13 +728,18 @@ public final class DmzScalingHelpers {
                 && DmzScalingConfig.isUncappedBossScalingWithSparking()) {
             return true;
         }
-        return ultraLoaded
+        if (ultraLoaded
                 && DmzScalingConfig.isAutoDetectDmzUltra()
-                && DmzScalingConfig.isUncappedBossScalingWithUltra();
+                && DmzScalingConfig.isUncappedBossScalingWithUltra()) {
+            return true;
+        }
+        return noeaLoaded
+                && DmzScalingConfig.isAutoDetectDmzNoea()
+                && DmzScalingConfig.isUncappedBossScalingWithNoea();
     }
 
     public static boolean isEffectiveUncappedBossMode() {
-        return isEffectiveUncappedBossMode(isDmzRevampLoaded(), isDmzSparkingLoaded(), isDmzUltraLoaded());
+        return isEffectiveUncappedBossMode(isDmzRevampLoaded(), isDmzSparkingLoaded(), isDmzUltraLoaded(), isDmzNoeaLoaded());
     }
 
     /**
@@ -746,6 +760,34 @@ public final class DmzScalingHelpers {
         }
         double releaseRatio = powerReleasePercent / 100.0;
         return base + ((rawDamage - base) / releaseRatio);
+    }
+
+    /**
+     * Resolves untransformed 100%-release base damage safely even when the player's
+     * current Power Release is 0% (powered down / resting).
+     * - When powerRelease > 0: normalizes the form-free reading (rawNoForms) back to 100% release.
+     * - Also evaluates maxWithForms (which DMZ always computes at 100% release) stripped of active
+     *   multipliers so 0% Power Release or Overhaul getMaxKiDamage() hooks never collapse Offense to 4.0.
+     */
+    public static double resolveBaseDamageAtFullRelease(
+            double rawNoForms,
+            double maxWithForms,
+            double totalMultiplier,
+            int powerReleasePercent,
+            double unscaledBaseAttr
+    ) {
+        double base = Math.max(0.0, unscaledBaseAttr);
+        double fromRelease = (powerReleasePercent > 0)
+                ? normalizeForPowerRelease(rawNoForms, powerReleasePercent, base)
+                : 0.0;
+        double safeMult = (Double.isFinite(totalMultiplier) && totalMultiplier > 1.0) ? totalMultiplier : 1.0;
+        double fromMax = (Double.isFinite(maxWithForms) && maxWithForms > base)
+                ? base + ((maxWithForms - base) / safeMult)
+                : Math.max(0.0, Double.isFinite(maxWithForms) ? maxWithForms : 0.0);
+        if (powerReleasePercent <= 0) {
+            return fromMax;
+        }
+        return Math.max(fromRelease, fromMax);
     }
 
     /**
@@ -1213,11 +1255,21 @@ public final class DmzScalingHelpers {
                 || "dragon_fire".equalsIgnoreCase(msgId)
                 || "dragon_ice".equalsIgnoreCase(msgId)
                 || "dragon_lightning".equalsIgnoreCase(msgId)
-                // Twilight Forest continuous breath / acid / ghast tear damage types
+                // Twilight Forest continuous breath / acid / ghast tear damage types (camelCase & snake_case)
                 || "twilightforest.hydraFire".equalsIgnoreCase(msgId)
                 || "twilightforest.chillingBreath".equalsIgnoreCase(msgId)
                 || "twilightforest.ghastTear".equalsIgnoreCase(msgId)
                 || "twilightforest.acid_rain".equalsIgnoreCase(msgId)
+                || "hydra_fire".equalsIgnoreCase(msgId)
+                || "chilling_breath".equalsIgnoreCase(msgId)
+                || "ghast_tear".equalsIgnoreCase(msgId)
+                || "acid_rain".equalsIgnoreCase(msgId)
+                // Vanilla / Cataclysm / modded continuous breath, frost, laser & burn DoT
+                || "freeze".equalsIgnoreCase(msgId)
+                || "sonic_boom".equalsIgnoreCase(msgId)
+                || "cataclysm.abyssal_burn".equalsIgnoreCase(msgId)
+                || "cataclysm.deathlaser".equalsIgnoreCase(msgId)
+                || "cataclysm.laser".equalsIgnoreCase(msgId)
                 // Alex's Caves continuous beam / acid / radiation damage types
                 || "tremorzilla_beam".equalsIgnoreCase(msgId)
                 || "acid".equalsIgnoreCase(msgId)
@@ -1268,5 +1320,32 @@ public final class DmzScalingHelpers {
 
     public static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    public static String formatCompact(double value) {
+        if (!Double.isFinite(value) || value <= 0.0) {
+            return "0";
+        }
+        if (value >= 1_000_000_000.0) {
+            return trimZeros(String.format(Locale.ROOT, "%.2f", value / 1_000_000_000.0)) + "B";
+        }
+        if (value >= 1_000_000.0) {
+            return trimZeros(String.format(Locale.ROOT, "%.2f", value / 1_000_000.0)) + "M";
+        }
+        if (value >= 1_000.0) {
+            double k = value / 1_000.0;
+            return (k >= 100.0)
+                    ? Math.round(k) + "K"
+                    : trimZeros(String.format(Locale.ROOT, "%.1f", k)) + "K";
+        }
+        return String.valueOf(Math.round(value));
+    }
+
+    private static String trimZeros(String raw) {
+        if (!raw.contains(".")) return raw;
+        int end = raw.length();
+        while (end > 0 && raw.charAt(end - 1) == '0') end--;
+        if (end > 0 && raw.charAt(end - 1) == '.') end--;
+        return raw.substring(0, end);
     }
 }

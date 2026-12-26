@@ -7,7 +7,7 @@ import zipfile
 
 PROJ = os.path.dirname(os.path.abspath(__file__))
 CNW = 0x08000000 if os.name == "nt" else 0
-MOD_VERSION = "1.3.0"
+MOD_VERSION = "2.0.0"
 
 
 def resolve_jdk_tool(name: str) -> str:
@@ -57,7 +57,7 @@ MODS_DIR = os.environ.get(
 )
 JAR_APOTH = find_mod_jar(MODS_DIR, "Apotheosis-*.jar", "APOTHEOSIS_JAR")
 JAR_PLACEBO = find_mod_jar(MODS_DIR, "Placebo-*.jar", "PLACEBO_JAR")
-JAR_DMZ = find_mod_jar(MODS_DIR, "dragonminez-*.jar", "DRAGONMINEZ_JAR")
+JAR_DMZ = find_mod_jar(MODS_DIR, "dragonminez-[0-9]*.jar", "DRAGONMINEZ_JAR")
 
 
 def make_boss_json(
@@ -281,6 +281,37 @@ def generate_extra_dmz_boss_jsons():
         with open(os.path.join(out_dir, fn), "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, indent=2)
     print(f"[0/4] Generated {len(bosses)} bundled DMZ boss JSONs in data/apotheosis/bosses/dmz_extra/.")
+
+    # --- 6 Optional Conditional DMZ: Sparking Bosses (auto-pruned when dmzsparking is absent) ---
+    spark_dir = os.path.join(PROJ, "src", "main", "resources", "data", "apotheosis", "bosses", "dmz_sparking")
+    os.makedirs(spark_dir, exist_ok=True)
+    sparking_bosses = {}
+    for fn_key, ent, w, rar, hp_m, dmg_m, arm, dims, gear in [
+        ("sparking_golden_frieza", "saga_rof_golden_frieza", 4, "epic", 0.55, 0.35, 10, ["minecraft:the_nether", "dragonminez:namek"], ["#the_nether"]),
+        ("sparking_hit", "saga_hit", 3, "mythic", 0.65, 0.42, 12, ["minecraft:the_end", "dragonminez:otherworld"], ["#the_end"]),
+        ("sparking_goku_black_rose", "saga_goku_black_rose", 3, "mythic", 0.70, 0.45, 12, ["minecraft:the_end", "dragonminez:demon_realm"], ["#the_end"]),
+        ("sparking_zamasu_fused", "saga_zamasu_fused", 2, "mythic", 0.75, 0.48, 14, ["minecraft:the_end", "dragonminez:otherworld"], ["#the_end"]),
+        ("sparking_jiren", "saga_jiren", 2, "ancient", 0.90, 0.55, 16, ["minecraft:the_end", "dragonminez:otherworld"], ["#the_end"]),
+        ("sparking_super_broly", "saga_super_broly_ssj", 2, "ancient", 0.95, 0.58, 16, ["minecraft:the_end", "dragonminez:otherworld"], ["#the_end"]),
+    ]:
+        sparking_bosses[f"{fn_key}.json"] = make_boss_json(
+            f"dmzsparking:{ent}", w, 3, 0.8, 2.1, rar, rar,
+            {rar: stat_block(0.75, [28, 20, 40, 32], [
+                mod_mul("minecraft:generic.max_health", hp_m),
+                mod_mul("minecraft:generic.attack_damage", dmg_m),
+                mod_mul("dragonminez:ki_blast_damage", dmg_m),
+                mod_mul("minecraft:generic.movement_speed", 0.10),
+                mod_add("minecraft:generic.knockback_resistance", 0.70),
+                mod_add("minecraft:generic.armor", arm),
+                mod_add("minecraft:generic.armor_toughness", 6),
+            ])},
+            dimensions=dims,
+            gear_sets=gear,
+        )
+    for fn, data in sparking_bosses.items():
+        with open(os.path.join(spark_dir, fn), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=2)
+    print(f"[0/4] Generated {len(sparking_bosses)} conditional DMZ: Sparking boss JSONs in data/apotheosis/bosses/dmz_sparking/.")
     return bosses
 
 
@@ -401,16 +432,36 @@ def verify_mixins_and_jsons(jar_path, bosses):
     assert "delayedMinibosses(net.minecraftforge.event.entity.EntityJoinLevelEvent);" in r_be.stdout
     print("      Verified BossEvents.minibosses & BossEvents.delayedMinibosses descriptors!")
 
+    r_fly = subprocess.run(
+        [JAVAP, "-s", "-p", "-cp", JAR_DMZ, "com.dragonminez.common.network.C2S.FlyToggleC2S"],
+        capture_output=True, text=True, creationflags=CNW,
+    )
+    assert "(Lcom/dragonminez/common/network/C2S/FlyToggleC2S;Lnet/minecraft/server/level/ServerPlayer;Lcom/dragonminez/common/stats/StatsData;)V" in r_fly.stdout
+    print("      Verified FlyToggleC2S.lambda$handle$0 descriptor!")
+
+    r_cfg = subprocess.run(
+        [JAVAP, "-s", "-p", "-cp", JAR_DMZ, "com.dragonminez.client.gui.character.ConfigMenuScreen"],
+        capture_output=True, text=True, creationflags=CNW,
+    )
+    assert "initializeConfigOptions();" in r_cfg.stdout
+    print("      Verified ConfigMenuScreen.initializeConfigOptions descriptor!")
+
     r_me = subprocess.run(
         [JAVAP, "-c", "-p", "-cp", JAR_DMZ, "com.dragonminez.common.init.MainEntities"],
         capture_output=True, text=True, creationflags=CNW,
     )
     with zipfile.ZipFile(jar_path) as zf:
         names = set(zf.namelist())
+        assert "logo.png" in names, "Missing logo.png at JAR root!"
+        mods_toml = zf.read("META-INF/mods.toml").decode("utf-8")
+        assert 'logoFile="logo.png"' in mods_toml, "Missing logoFile=\"logo.png\" in META-INF/mods.toml!"
         assert "com/dmzscaling/mixin/DmzScalingMixinPlugin.class" in names
         assert "com/dmzscaling/mixin/BossRegistryMixin.class" in names
         assert "com/dmzscaling/mixin/BossEventsMixin.class" in names
-        assert "com/dmzscaling/DmzScalingCommands.class" in names
+        assert "com/dmzscaling/mixin/FlyToggleC2SMixin.class" in names
+        assert "com/dmzscaling/mixin/ConfigMenuScreenMixin.class" in names
+        assert "com/dmzscaling/mixin/SparkingConfigPageMixin.class" in names
+        assert "com/dmzscaling/commands/DmzScalingCommands.class" in names
         for fn in bosses:
             arc = f"data/apotheosis/bosses/dmz_extra/{fn}"
             assert arc in names, f"Missing {arc} in JAR!"
@@ -427,10 +478,14 @@ def run_tests(cp, jar_path):
     shutil.rmtree(test_out, ignore_errors=True)
     os.makedirs(test_out, exist_ok=True)
     test_cp = [jar_path] + cp
-    test_src = os.path.join(PROJ, "src", "test", "java", "com", "dmzscaling", "DmzScalingSelfTest.java")
-    print("[4/4] Compiling & running unit tests...")
+    test_srcs = []
+    for root, _, files in os.walk(os.path.join(PROJ, "src", "test", "java")):
+        for f in sorted(files):
+            if f.endswith(".java"):
+                test_srcs.append(os.path.join(root, f))
+    print(f"[4/4] Compiling & running unit tests ({len(test_srcs)} source file(s))...")
     r1 = subprocess.run(
-        [JAVAC, "--release", "17", "-proc:none", "-cp", os.pathsep.join(test_cp), "-d", test_out, test_src],
+        [JAVAC, "--release", "17", "-proc:none", "-cp", os.pathsep.join(test_cp), "-d", test_out] + test_srcs,
         capture_output=True, text=True, creationflags=CNW,
     )
     if r1.returncode != 0:

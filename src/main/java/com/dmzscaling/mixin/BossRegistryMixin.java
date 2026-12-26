@@ -1,7 +1,7 @@
 package com.dmzscaling.mixin;
 
-import com.dmzscaling.DmzScalingConfig;
-import com.dmzscaling.DmzScalingHelpers;
+import com.dmzscaling.compat.ApotheosisFilter;
+import com.dmzscaling.config.DmzScalingConfig;
 import com.dmzscaling.DmzScalingMod;
 import com.google.gson.JsonElement;
 import dev.shadowsoffire.apotheosis.adventure.AdventureConfig;
@@ -36,7 +36,7 @@ public abstract class BossRegistryMixin {
             ProfilerFiller profiler,
             CallbackInfoReturnable<Map<ResourceLocation, JsonElement>> cir
     ) {
-        DmzScalingHelpers.filterBossRegistryMap(cir.getReturnValue());
+        ApotheosisFilter.filterBossRegistry(cir.getReturnValue());
         dmzscaling$ensureDmzDimensionSpawnRules();
     }
 

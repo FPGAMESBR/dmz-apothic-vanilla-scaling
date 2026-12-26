@@ -1,6 +1,36 @@
 package com.dmzscaling;
 
+import com.dmzscaling.client.DmzConfigMenuBridge;
+import com.dmzscaling.client.DmzHudAdapter;
+import com.dmzscaling.client.DmzScalingCardOverlay;
+import com.dmzscaling.client.DmzScalingClientState;
+import com.dmzscaling.combat.BossCombatState;
+import com.dmzscaling.combat.EnderDragonController;
+import com.dmzscaling.commands.DmzScalingCommands;
+import com.dmzscaling.compat.ApotheosisFilter;
+import com.dmzscaling.compat.ApotheosisInvaderScaler;
+import com.dmzscaling.compat.NoeaCompatBridge;
+import com.dmzscaling.network.BossContributionS2C;
+import com.dmzscaling.network.UpdateGameplayConfigC2S;
+import com.dmzscaling.config.DmzScalingClientConfig;
+import com.dmzscaling.config.DmzScalingConfig;
+import com.dmzscaling.config.PresetManager;
 import com.dmzscaling.mixin.DmzScalingMixinPlugin;
+import com.dmzscaling.rewards.DamageContributionTracker;
+import com.dmzscaling.rewards.TpRewardManager;
+import com.dmzscaling.scaling.DefCalibrationMath;
+import com.dmzscaling.scaling.EntityClassifier;
+import com.dmzscaling.scaling.EntityProfile;
+import com.dmzscaling.scaling.ProfileRegistry;
+import com.dmzscaling.scaling.SagaBand;
+import com.dmzscaling.scaling.SagaBenchmarkResolver;
+import com.dmzscaling.scaling.SagaBenchmarks;
+import com.dmzscaling.scaling.ScalingEngine;
+import com.dmzscaling.scaling.TransformationBalance;
+import com.dmzscaling.seal.DomainKiSuppressionManager;
+import com.dmzscaling.seal.FirstKillProgressData;
+import com.dmzscaling.seal.FlightSealManager;
+import net.minecraft.nbt.CompoundTag;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
@@ -559,6 +589,574 @@ public final class DmzScalingSelfTest {
                 List.of(pUnselected, pYmd), "STRONGEST");
         assertTrue("STRONGEST party picks chosen You Must DIE difficulty over unselected",
                 partyDiff.safeDifficulty().chosen() && "You Must DIE".equals(partyDiff.safeDifficulty().label()));
+
+        // === v2.0 Task 1: Modular Config, Client Config & Presets (Review Focus #1) ===
+        assertTrue("Empty progressionMode normalizes to SAGA_FIXED",
+                "SAGA_FIXED".equals(DmzScalingConfig.normalizeProgressionMode("")));
+        assertTrue("Lowercase saga_then_dynamic normalizes",
+                "SAGA_THEN_DYNAMIC".equals(DmzScalingConfig.normalizeProgressionMode("saga_then_dynamic")));
+        assertTrue("Invalid progressionMode falls back to SAGA_FIXED",
+                "SAGA_FIXED".equals(DmzScalingConfig.normalizeProgressionMode("INVALID")));
+        assertTrue("Invalid partyScalingMode falls back to WEAKEST",
+                "WEAKEST".equals(DmzScalingConfig.normalizePartyScalingMode("UNKNOWN")));
+        assertTrue("Lowercase strongest normalizes",
+                "STRONGEST".equals(DmzScalingConfig.normalizePartyScalingMode("strongest")));
+        assertTrue("FULL_INSTALLED_CHAIN normalizes",
+                "FULL_INSTALLED_CHAIN".equals(DmzScalingConfig.normalizeSagaAnchorScope("FULL_INSTALLED_CHAIN")));
+        assertTrue("Invalid sagaAnchorScope falls back to CORE_DMZ_CHAIN",
+                "CORE_DMZ_CHAIN".equals(DmzScalingConfig.normalizeSagaAnchorScope("bad")));
+        assertTrue("Lowercase world firstKillScope normalizes",
+                "WORLD".equals(DmzScalingConfig.normalizeFirstKillScope("world")));
+        assertTrue("Null firstKillScope falls back to PER_PLAYER",
+                "PER_PLAYER".equals(DmzScalingConfig.normalizeFirstKillScope(null)));
+        assertTrue("Negative min contribution ratio clamps safely",
+                DmzScalingConfig.clampRatio(-0.5, 0.15) == 0.0);
+        assertTrue("Allowed boss namespaces includes noeabosses and dmzsparking",
+                DmzScalingConfig.DEFAULT_ALLOWED_BOSS_NAMESPACES.contains("noeabosses")
+                        && DmzScalingConfig.DEFAULT_ALLOWED_BOSS_NAMESPACES.contains("dmzsparking"));
+        assertTrue("Invalid client HUD mode normalizes to DMZ_NATIVE",
+                "DMZ_NATIVE".equals(DmzScalingClientConfig.normalizeHudDisplayMode("invalid_hud")));
+        assertTrue("MINIMAL_ACTIONBAR client HUD mode normalizes",
+                "MINIMAL_ACTIONBAR".equals(DmzScalingClientConfig.normalizeHudDisplayMode("minimal_actionbar")));
+        assertTrue("Preset parse anime succeeds",
+                PresetManager.parse("anime").orElse(null) == PresetManager.Preset.ANIME);
+        assertNear("Casual preset sagaMultiplier == 0.65",
+                PresetManager.valuesFor(PresetManager.Preset.CASUAL).sagaMultiplier(), 0.65, 0.001);
+        assertTrue("Hardcore preset uses SAGA_THEN_DYNAMIC",
+                "SAGA_THEN_DYNAMIC".equals(PresetManager.valuesFor(PresetManager.Preset.HARDCORE).progressionMode()));
+
+        // === v2.0 Task 2: Live Saga Benchmark Resolver, Profiles, Auto-Detect & Noea Compat (Review Focus #2) ===
+        List<SagaBenchmarkResolver.SagaSnapshot> vanillaSnaps = List.of(
+                new SagaBenchmarkResolver.SagaSnapshot("saiyan_saga", "", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(450, 39),
+                        new SagaBenchmarkResolver.CombatQuestSample(3200, 180)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("frieza_saga", "saiyan_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(2652, 179),
+                        new SagaBenchmarkResolver.CombatQuestSample(37570, 1768)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("android_saga", "frieza_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(59500, 2400),
+                        new SagaBenchmarkResolver.CombatQuestSample(287000, 11700)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("buu_saga", "android_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(217000, 9000),
+                        new SagaBenchmarkResolver.CombatQuestSample(770000, 32400)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("movies_saga", "", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(1540000, 64800)
+                ))
+        );
+        SagaBenchmarks vanillaBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                vanillaSnaps, "CORE_DMZ_CHAIN", Set.of("movies_saga", "future_saga", "prestige_saga"), "buu_saga", "android_saga", false);
+        assertTrue("Vanilla live benchmarks resolved", vanillaBench.resolvedFromLiveRegistry());
+        assertNear("Vanilla Ender Dragon anchor = Buu start 217000", vanillaBench.finalStartHp(), 217000.0, 1.0);
+        assertNear("Vanilla Wither anchor = Android start 59500", vanillaBench.penultimateStartHp(), 59500.0, 1.0);
+        assertNear("Vanilla Final End HP = Kid Buu 770000", vanillaBench.finalEndHp(), 770000.0, 1.0);
+
+        // Revamp + Sparking: CORE_DMZ_CHAIN picks Revamp Buu (425K, ignoring 21K Goten outlier); FULL picks Sparking Superhero
+        List<SagaBenchmarkResolver.SagaSnapshot> revampSparkSnaps = List.of(
+                new SagaBenchmarkResolver.SagaSnapshot("saiyan_saga", "classic_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(1140, 318)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("frieza_saga", "saiyan_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(15000, 3200)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("android_saga", "frieza_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(137000, 33400)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("buu_saga", "android_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(425000, 131000),
+                        new SagaBenchmarkResolver.CombatQuestSample(2200000, 450000)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("gt_saga", "buu_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(1800000, 400000)
+                )),
+                new SagaBenchmarkResolver.SagaSnapshot("dmzsparking_s7_superhero", "gt_saga", List.of(
+                        new SagaBenchmarkResolver.CombatQuestSample(6520000, 1500000)
+                ))
+        );
+        SagaBenchmarks revampCoreBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                revampSparkSnaps, "CORE_DMZ_CHAIN", Set.of("movies_saga", "future_saga", "prestige_saga"), "buu_saga", "android_saga", true);
+        assertNear("Revamp CORE_DMZ_CHAIN picks modified Buu 425000", revampCoreBench.finalStartHp(), 425000.0, 1.0);
+        assertNear("Revamp CORE_DMZ_CHAIN picks modified Android 137000", revampCoreBench.penultimateStartHp(), 137000.0, 1.0);
+        SagaBenchmarks fullChainBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                revampSparkSnaps, "FULL_INSTALLED_CHAIN", Set.of("movies_saga", "future_saga", "prestige_saga"), "buu_saga", "android_saga", true);
+        assertNear("FULL_INSTALLED_CHAIN anchors Final Saga to Sparking 6.52M", fullChainBench.finalStartHp(), 6520000.0, 1.0);
+
+        // Review Focus #2: Cyclic previousSaga graph and empty/talk-only sagas terminate cleanly and fall back
+        List<SagaBenchmarkResolver.SagaSnapshot> cyclicSnaps = List.of(
+                new SagaBenchmarkResolver.SagaSnapshot("a_saga", "b_saga", List.of()),
+                new SagaBenchmarkResolver.SagaSnapshot("b_saga", "a_saga", List.of())
+        );
+        SagaBenchmarks fallbackBench = SagaBenchmarkResolver.resolveFromSnapshots(
+                cyclicSnaps, "CORE_DMZ_CHAIN", Set.of(), "buu_saga", "android_saga", false);
+        assertFalse("Cyclic talk-only sagas fall back cleanly", fallbackBench.resolvedFromLiveRegistry());
+        assertTrue("Fallback Final HP > 100000", fallbackBench.finalStartHp() > 100000.0);
+
+        // Universal #forge:bosses auto-detection & Noea/Cataclysm/Pet exclusions
+        assertTrue("Unknown mod boss tagged #forge:bosses auto-detects as VANILLA_BOSS",
+                EntityClassifier.classify("mowziesmobs:ferrous_wroughtnaut", true, true, false) == DmzScalingHelpers.ScalingTier.VANILLA_BOSS);
+        assertTrue("Noea boss excluded from auto-detection",
+                EntityClassifier.classify("noeabosses:beerus_boss", true, true, false) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("DMZ Sparking boss excluded from auto-detection",
+                EntityClassifier.classify("dmzsparking:saga_beerus", true, true, false) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Cataclysm excluded when disabled even with #forge:bosses tag",
+                EntityClassifier.classify("cataclysm:ignis", true, true, false) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Tamed/Companion entity excluded even with #forge:bosses tag",
+                EntityClassifier.classify("iceandfire:fire_dragon", true, true, true) == DmzScalingHelpers.ScalingTier.NONE);
+        assertTrue("Noea dimensions recognized",
+                NoeaCompatBridge.isNoeaDimension("noeabosses:tournament_of_power")
+                        && NoeaCompatBridge.isNoeaDimension("dmzsuper:space")
+                        && !NoeaCompatBridge.isNoeaDimension("minecraft:the_end"));
+
+        // Data-driven ProfileRegistry override test
+        Map<String, com.google.gson.JsonObject> profileJsons = new LinkedHashMap<>();
+        profileJsons.put("custom:test_boss", JsonParser.parseString(
+                "{\"entity\":\"custom:test_boss\",\"tier\":\"VANILLA_BOSS\",\"sagaBand\":\"FINAL_SAGA_START\",\"hpMultiplier\":1.5,\"damageMultiplier\":1.2,\"tpMultiplier\":2.0}"
+        ).getAsJsonObject());
+        profileJsons.put("dim_overrides", JsonParser.parseString(
+                "{\"dimensionOverrides\":{\"minecraft:the_nether\":{\"hpMultiplier\":1.25,\"damageMultiplier\":1.10}}}"
+        ).getAsJsonObject());
+        ProfileRegistry.clearAndLoadFromJsonMap(profileJsons);
+        EntityProfile customProf = ProfileRegistry.getEntityProfile("custom:test_boss").orElse(null);
+        assertTrue("ProfileRegistry loaded custom entity profile", customProf != null && customProf.sagaBand() == SagaBand.FINAL_SAGA_START);
+        assertNear("ProfileRegistry entity hpMultiplier == 1.5", customProf.hpMultiplier(), 1.5, 0.001);
+        assertNear("ProfileRegistry dimension HP override == 1.25", ProfileRegistry.getDimensionHpMultiplier("minecraft:the_nether"), 1.25, 0.001);
+        ProfileRegistry.clearAndLoadFromJsonMap(Map.of());
+
+        // === v2.0 Task 3: Dual Progression Engine, Transformation Balance & DEF Calibration (Review Focus #3) ===
+        DmzScalingHelpers.PlayerBasePower pWeak20 = new DmzScalingHelpers.PlayerBasePower(20, 80.0, 12.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        DmzScalingHelpers.PlayerBasePower pVet500 = new DmzScalingHelpers.PlayerBasePower(500, 15000.0, 6000.0, diffHard);
+        DmzScalingHelpers.PlayerBasePower aggWeak = ScalingEngine.aggregatePartyPower(List.of(pVet500, pWeak20), "WEAKEST");
+        assertTrue("WEAKEST party mode picks Lv.20 player", aggWeak.dmzLevel() == 20);
+        assertNear("WEAKEST party mode keeps weaker player difficulty", aggWeak.safeDifficulty().hpMultiplier(), 1.0, 0.001);
+
+        // SAGA_FIXED at Level 1: Ender Dragon MUST stay at Buu-start Saga HP (180K Pure DMZ / 425K Revamp)
+        SagaBenchmarks pureFallback = SagaBenchmarks.defaultFallback(false);
+        SagaBenchmarks revampFallback = SagaBenchmarks.defaultFallback(true);
+        DmzScalingHelpers.PlayerBasePower lv1Normal = new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        ScalingEngine.ScalingResult dragonLv1Fixed = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                lv1Normal, 1, true, 1.0, false, "SAGA_FIXED"
+        ));
+        assertNear("SAGA_FIXED Ender Dragon Lv.1 Normal = 180K HP", dragonLv1Fixed.targetHp(), 180_000.0, 10.0);
+
+        ScalingEngine.ScalingResult dragonLv1Hard = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                new DmzScalingHelpers.PlayerBasePower(1, 20.0, 4.0, diffHard), 1, true, 1.0, false, "SAGA_FIXED"
+        ));
+        assertNear("SAGA_FIXED Ender Dragon Lv.1 Hard (2x) = 360K HP", dragonLv1Hard.targetHp(), 360_000.0, 10.0);
+
+        ScalingEngine.ScalingResult dragonRevampFixed = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, revampFallback, EntityProfile.NONE, "minecraft:the_end",
+                lv1Normal, 1, true, 1.0, true, "SAGA_FIXED"
+        ));
+        assertNear("SAGA_FIXED Ender Dragon with Revamp = 425K HP", dragonRevampFixed.targetHp(), 425_000.0, 10.0);
+
+        // SAGA_THEN_DYNAMIC co-op precedence: if ANY participant lacks first-kill -> SAGA_FIXED; else dynamic rematch >= floor
+        DmzScalingHelpers.PlayerBasePower endgameVet = new DmzScalingHelpers.PlayerBasePower(1000, 100_000.0, 40_000.0, DmzScalingHelpers.DifficultyScale.NORMAL);
+        ScalingEngine.ScalingResult coopFirstKill = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                endgameVet, 2, true, 1.0, true, "SAGA_THEN_DYNAMIC"
+        ));
+        assertTrue("Co-op with 1st-kill newcomer stays SAGA_FIXED", "SAGA_FIXED".equals(coopFirstKill.effectiveMode()));
+
+        ScalingEngine.ScalingResult soloRematch = ScalingEngine.computeEntityScaling(new ScalingEngine.ScalingContext(
+                "minecraft:ender_dragon", DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 200.0, 10.0,
+                SagaBand.FINAL_SAGA_START, pureFallback, EntityProfile.NONE, "minecraft:the_end",
+                endgameVet, 1, false, 1.0, true, "SAGA_THEN_DYNAMIC"
+        ));
+        assertTrue("Rematch switches to DYNAMIC_REMATCH", "DYNAMIC_REMATCH".equals(soloRematch.effectiveMode()));
+        assertTrue("Rematch scales dynamically above Saga floor (40k * 45 = 1.8M > 180k)", soloRematch.targetHp() > 1_500_000.0);
+
+        // Light Sublinear Transformation Balance & Mid-Fight Dampener (Review Focus #3)
+        assertNear("Form 1.0x -> 1.00x", TransformationBalance.computeSublinearFormFactor(1.0, 0.45, 0.35, 3.0), 1.0, 0.001);
+        assertNear("Form 2.0x (SSJ1) -> 1.35x", TransformationBalance.computeSublinearFormFactor(2.0, 0.45, 0.35, 3.0), 1.35, 0.01);
+        double f20 = TransformationBalance.computeSublinearFormFactor(20.0, 0.45, 0.35, 3.0);
+        assertTrue("Form 20.0x -> ~2.32x (between 2.2 and 2.5)", f20 > 2.2 && f20 < 2.5);
+        assertNear("Fixed mode threshold 3.0 leaves SSJ2 (2.5x) untouched",
+                TransformationBalance.computeFixedModeFormFactor(2.5, 3.0, 0.45, 0.20, 3.0), 1.0, 0.001);
+        assertTrue("Fixed mode dampens 20x Sparking form above threshold",
+                TransformationBalance.computeFixedModeFormFactor(20.0, 3.0, 0.45, 0.20, 3.0) > 1.3);
+        float damp = TransformationBalance.computeMidFightExcessDampener(1.0, f20);
+        assertNear("Mid-fight transform dampener == locked/current", damp, 1.0 / f20, 0.01);
+
+        // DEF-Aware binary search & Stage 2 under-leveled danger guard (Review Focus #3)
+        double solvedRaw = DefCalibrationMath.solvePreMitigationRawDamage(
+                1000.0, 10.0, 100_000.0, raw -> Math.max(1.0, raw * 0.25 - 500.0));
+        assertNear("DEF binary search solves raw ~= 6000 for post-DEF 1000", solvedRaw, 6000.0, 60.0);
+        float lethalLv1 = DefCalibrationMath.applyStage2SoftCap(5000.0f, 10.0f, 20.0f, 0.28, true, 4.0);
+        assertNear("Lv.1 player vs Buu boss bypasses soft cap (lethal 5000 dmg)", lethalLv1, 5000.0f, 0.01);
+        float guardedSage = DefCalibrationMath.applyStage2SoftCap(9000.0f, 10.0f, 25000.0f, 0.28, true, 4.0);
+        assertNear("Saga-tier player (25K HP) protected by 28% soft cap (7000 dmg)", guardedSage, 7000.0f, 0.01);
+
+        // Mid-fight co-op join HP-ratio preservation
+        assertNear("Mid-fight co-op join keeps 80% HP bar ratio",
+                ScalingEngine.computeMidFightCoopJoinNewHealth(144_000f, 180_000f, 243_000f), 194_400f, 1.0);
+
+        // === v2.0 Task 4: First-Kill Persistence & Per-Player DMZ Ki Flight Seal (Review Focus #4) ===
+        java.util.UUID playerA = java.util.UUID.fromString("00000000-0000-0000-0000-000000000001");
+        java.util.UUID playerB = java.util.UUID.fromString("00000000-0000-0000-0000-000000000002");
+        FirstKillProgressData fkData = new FirstKillProgressData();
+        assertTrue("First markFirstKill for playerA returns true (newly unlocked)",
+                fkData.markFirstKill(playerA, "minecraft:ender_dragon"));
+        assertFalse("Duplicate markFirstKill for playerA returns false",
+                fkData.markFirstKill(playerA, "minecraft:ender_dragon"));
+        assertTrue("PER_PLAYER scope: playerA unlocked",
+                fkData.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
+        assertFalse("PER_PLAYER scope: playerB still locked",
+                fkData.hasFirstKill(playerB, "minecraft:ender_dragon", "PER_PLAYER"));
+        assertTrue("WORLD scope: playerB unlocked when playerA defeated boss",
+                fkData.hasFirstKill(playerB, "minecraft:ender_dragon", "WORLD"));
+
+        // NBT serialization roundtrip
+        CompoundTag fkSaved = fkData.m_7176_(new CompoundTag());
+        FirstKillProgressData fkReloaded = FirstKillProgressData.load(fkSaved);
+        assertTrue("NBT reload preserves playerA first-kill",
+                fkReloaded.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
+        assertFalse("NBT reload keeps playerB locked",
+                fkReloaded.hasFirstKill(playerB, "minecraft:ender_dragon", "PER_PLAYER"));
+
+        // Review Focus #4: Dedicated-Server per-player split in The End
+        FlightSealManager.SealEvaluation endA = FlightSealManager.evaluateSeal(
+                playerA, "minecraft:the_end", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> fkReloaded.hasFirstKill(playerA, boss, "PER_PLAYER"), List.of(), 72.0, 40.0);
+        FlightSealManager.SealEvaluation endB = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:the_end", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> fkReloaded.hasFirstKill(playerB, boss, "PER_PLAYER"), List.of(), 72.0, 40.0);
+        assertTrue("Dedicated server The End: Player A (unlocked) flies freely", endA.type() == FlightSealManager.SealType.NONE);
+        assertTrue("Dedicated server The End: Player B (locked) is DIMENSION_END sealed",
+                endB.type() == FlightSealManager.SealType.DIMENSION_END && "minecraft:ender_dragon".equals(endB.bossEntityId()));
+
+        // Review Focus #4: Underground Warden at Y=-50 MUST NOT seal surface flyer at Y=+70
+        FlightSealManager.ActiveDomainBoss deepWarden = new FlightSealManager.ActiveDomainBoss(
+                java.util.UUID.randomUUID(), "minecraft:warden", "Warden", "minecraft:overworld", 0.0, -50.0, 0.0);
+        FlightSealManager.SealEvaluation wardenNearby = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:overworld", 15.0, -45.0, 15.0, false, true, "PER_PLAYER",
+                boss -> false, List.of(deepWarden), 72.0, 40.0);
+        FlightSealManager.SealEvaluation wardenSurface = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:overworld", 15.0, 70.0, 15.0, false, true, "PER_PLAYER",
+                boss -> false, List.of(deepWarden), 72.0, 40.0);
+        assertTrue("Nearby Warden seals flight (BOSS_DOMAIN)", wardenNearby.type() == FlightSealManager.SealType.BOSS_DOMAIN);
+        assertTrue("Underground Warden does NOT seal surface player 120 blocks above", wardenSurface.type() == FlightSealManager.SealType.NONE);
+
+        // Creative exemption & Noea dimension exemption & non-domain aerial dragon exemption
+        FlightSealManager.SealEvaluation creativeEnd = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:the_end", 0, 70, 0, true, true, "PER_PLAYER",
+                boss -> false, List.of(), 72.0, 40.0);
+        assertTrue("Creative/Spectator player is never sealed", creativeEnd.type() == FlightSealManager.SealType.NONE);
+        FlightSealManager.SealEvaluation noeaDim = FlightSealManager.evaluateSeal(
+                playerB, "noeabosses:tournament_of_power", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> false, List.of(new FlightSealManager.ActiveDomainBoss(
+                        java.util.UUID.randomUUID(), "minecraft:wither", "Wither", "noeabosses:tournament_of_power", 0, 70, 0)),
+                72.0, 40.0);
+        assertTrue("Noea arena dimension is never flight-sealed", noeaDim.type() == FlightSealManager.SealType.NONE);
+        FlightSealManager.SealEvaluation iceFireAerial = FlightSealManager.evaluateSeal(
+                playerB, "minecraft:overworld", 0, 70, 0, false, true, "PER_PLAYER",
+                boss -> false, List.of(new FlightSealManager.ActiveDomainBoss(
+                        java.util.UUID.randomUUID(), "iceandfire:fire_dragon", "Fire Dragon", "minecraft:overworld", 0, 70, 0)),
+                72.0, 40.0);
+        assertTrue("Aerial Ice & Fire dragon does not emit domain flight seal", iceFireAerial.type() == FlightSealManager.SealType.NONE);
+
+        fkReloaded.resetPlayer(playerA, "all");
+        assertFalse("resetPlayer clears playerA unlocks", fkReloaded.hasFirstKill(playerA, "minecraft:ender_dragon", "PER_PLAYER"));
+
+        // === v2.0 Task 5: Anti-Carry Damage Contribution Tracker & DMZ TP Rewards (Review Focus #5) ===
+        DamageContributionTracker tracker = new DamageContributionTracker();
+        java.util.UUID bossOverkill = java.util.UUID.randomUUID();
+        tracker.recordDamage(bossOverkill, playerA, 179_000.0, 180_000.0);
+        // Review Focus #5: Endgame late-arriver hits for 500,000 when only 1,000 HP remains!
+        tracker.recordDamage(bossOverkill, playerB, 500_000.0, 1_000.0);
+        List<DamageContributionTracker.PlayerContribution> okContribs =
+                tracker.evaluateContributions(bossOverkill, 180_000.0, 0.15, 0.05);
+        assertTrue("Overkill clamping preserves playerA as rank #1",
+                okContribs.size() == 2 && okContribs.get(0).playerId().equals(playerA) && okContribs.get(0).qualified());
+        assertNear("Overkill clamping caps playerB to 1000 dmg (not 500K)", okContribs.get(1).damageDealt(), 1_000.0, 0.01);
+        assertFalse("Late overkill striker (0.56%) does NOT qualify for anti-carry unlock/TP", okContribs.get(1).qualified());
+
+        // Duo carry test: veteran deals 179,500, leech deals 500 -> leech unqualified
+        java.util.UUID bossCarry = java.util.UUID.randomUUID();
+        tracker.recordDamage(bossCarry, playerA, 179_500.0, 180_000.0);
+        tracker.recordDamage(bossCarry, playerB, 500.0, 500.0);
+        List<DamageContributionTracker.PlayerContribution> carryContribs =
+                tracker.evaluateContributions(bossCarry, 180_000.0, 0.15, 0.05);
+        assertTrue("Veteran qualifies in duo", carryContribs.get(0).qualified());
+        assertFalse("Level 1 leech (0.28%) fails anti-carry 15% gate", carryContribs.get(1).qualified());
+
+        // Legit 4-player party (25% each >= 15%) -> all 4 qualify
+        java.util.UUID bossRaid4 = java.util.UUID.randomUUID();
+        for (int i = 0; i < 4; i++) {
+            tracker.recordDamage(bossRaid4, java.util.UUID.randomUUID(), 45_000.0, 180_000.0);
+        }
+        List<DamageContributionTracker.PlayerContribution> raid4 = tracker.evaluateContributions(bossRaid4, 180_000.0, 0.15, 0.05);
+        assertTrue("All 4 legit fighters (25% each) qualify",
+                raid4.size() == 4 && raid4.stream().allMatch(DamageContributionTracker.PlayerContribution::qualified));
+
+        // 6-player raid scales required share to max(0.05, 0.60/6) = 0.10
+        java.util.UUID bossRaid6 = java.util.UUID.randomUUID();
+        java.util.UUID lowLeech = java.util.UUID.randomUUID();
+        for (int i = 0; i < 5; i++) {
+            tracker.recordDamage(bossRaid6, java.util.UUID.randomUUID(), 35_000.0, 180_000.0);
+        }
+        tracker.recordDamage(bossRaid6, lowLeech, 5_000.0, 5_000.0);
+        List<DamageContributionTracker.PlayerContribution> raid6 = tracker.evaluateContributions(bossRaid6, 180_000.0, 0.15, 0.05);
+        assertNear("6-player raid threshold adjusts to 10%", raid6.get(0).requiredPercent(), 0.10, 0.001);
+        assertFalse("2.7% leech in 6-player raid still fails 10% threshold",
+                raid6.stream().filter(c -> c.playerId().equals(lowLeech)).findFirst().orElseThrow().qualified());
+
+        // Non-combat kill (no recorded damage) produces empty contributions -> 0 TP
+        assertTrue("Non-combat void kill has 0 contributors",
+                tracker.evaluateContributions(java.util.UUID.randomUUID(), 180_000.0, 0.15, 0.05).isEmpty());
+
+        // TP reward curve, First-Kill 2.0x bonus & anti-farm diminishing returns
+        double rawTpBoss = TpRewardManager.computeBaseRawTp(DmzScalingHelpers.ScalingTier.VANILLA_BOSS, 180_000.0, 1.0);
+        double rawTpMini = TpRewardManager.computeBaseRawTp(DmzScalingHelpers.ScalingTier.VANILLA_MINIBOSS, 15_000.0, 1.0);
+        assertTrue("Boss raw TP > Mini-Boss raw TP > 0", rawTpBoss > rawTpMini && rawTpMini > 0.0);
+        assertNear("Anti-farm 0 recent kills = 1.0x", TpRewardManager.computeAntiFarmFactor(0), 1.0, 0.001);
+        assertNear("Anti-farm 1 recent kill = 0.5x", TpRewardManager.computeAntiFarmFactor(1), 0.50, 0.001);
+        assertNear("Anti-farm 2 recent kills = 0.25x", TpRewardManager.computeAntiFarmFactor(2), 0.25, 0.001);
+        assertNear("Anti-farm 3+ recent kills = 0.10x floor", TpRewardManager.computeAntiFarmFactor(5), 0.10, 0.001);
+        int tpNormal = TpRewardManager.computePlayerFinalTp(rawTpBoss, 1.0, false, 2.0, 1.0, raw -> raw);
+        int tpFirstKill = TpRewardManager.computePlayerFinalTp(rawTpBoss, 1.0, true, 2.0, 1.0, raw -> raw);
+        assertNear("First-Kill TP bonus is 2.0x normal TP", tpFirstKill, tpNormal * 2.0, 2.0);
+
+        // === v2.0 Task 6: Vanilla Boss Combat Overhaul & Ender Dragon Void Barrier ===
+        double barrierHp = EnderDragonController.computeVoidBarrierHp(180_000.0, 770_000.0);
+        assertNear("Void Barrier HP = max(50% dragon, 28% Kid Buu 770K) = 215,600", barrierHp, 215_600.0, 1.0);
+
+        BossCombatState dState = new BossCombatState();
+        // Giant 150K burst hit on 180K/180K dragon MUST clamp at 60% (108K remaining -> 72K damage dealt) and activate Phase II barrier
+        EnderDragonController.BarrierHitOutcome p2Trigger = EnderDragonController.processDragonHit(
+                dState, 180_000f, 180_000f, 150_000f, 770_000.0, 240);
+        assertNear("Burst hit clamped at 60% HP threshold (72K dealt)", p2Trigger.hpDamageToDragon(), 72_000f, 1.0);
+        assertTrue("Phase II triggered with active Void Barrier",
+                p2Trigger.triggeredPhaseTransition() && p2Trigger.newPhase() == 2 && dState.getBarrierHp() > 200_000.0 && dState.getBarrierTicksRemaining() == 240);
+
+        // Next 30K hit while barrier is active redirects 100% into barrier (0 HP damage to dragon, 30K barrier contribution!)
+        EnderDragonController.BarrierHitOutcome shieldHit = EnderDragonController.processDragonHit(
+                dState, 108_000f, 180_000f, 30_000f, 770_000.0, 240);
+        assertNear("While Void Barrier active, Dragon HP takes 0 damage", shieldHit.hpDamageToDragon(), 0.0f, 0.001);
+        assertNear("30K damage absorbed by Void Barrier", shieldHit.damageAbsorbedByBarrier(), 30_000.0, 0.01);
+        assertFalse("Barrier not shattered yet after 30K", shieldHit.barrierShattered());
+
+        // End-of-saga player shatters remaining barrier -> stagger window 60 ticks (3s) + 1.25x vulnerability
+        EnderDragonController.BarrierHitOutcome shatter = EnderDragonController.processDragonHit(
+                dState, 108_000f, 180_000f, 250_000f, 770_000.0, 240);
+        assertTrue("Barrier shatters and grants 60-tick stagger window",
+                shatter.barrierShattered() && dState.getBarrierHp() <= 0.0 && dState.getStaggerTicksRemaining() == 60);
+        assertNear("Barrier absorption clamped to remaining barrier HP (no overkill leak)",
+                shatter.damageAbsorbedByBarrier(), 185_600.0, 1.0);
+
+        // Subsequent hit during stagger receives 1.25x bonus vulnerability
+        EnderDragonController.BarrierHitOutcome staggeredHit = EnderDragonController.processDragonHit(
+                dState, 108_000f, 180_000f, 10_000f, 770_000.0, 240);
+        assertNear("Staggered Dragon takes 1.25x damage (12,500)", staggeredHit.hpDamageToDragon(), 12_500f, 1.0);
+
+        // Phase III clamps at 25% HP (45K) and expires cleanly after 240 ticks with zero softlock
+        EnderDragonController.BarrierHitOutcome p3Trigger = EnderDragonController.processDragonHit(
+                dState, 95_500f, 180_000f, 200_000f, 770_000.0, 240);
+        assertTrue("Phase III triggered at 25% HP", p3Trigger.triggeredPhaseTransition() && p3Trigger.newPhase() == 3);
+        assertNear("Phase III burst clamped to 50,500 (leaves 45K = 25%)", p3Trigger.hpDamageToDragon(), 50_500f, 1.0);
+        for (int t = 0; t < 240; t++) {
+            dState.tickTimers();
+        }
+        assertTrue("Void Barrier auto-expires after 240 ticks (zero softlock)", dState.getBarrierHp() <= 0.0 && dState.getBarrierTicksRemaining() == 0);
+
+        // === v2.0 Task 7: Network, DMZ HUD Formatting, Contribution State & OP Server Menu Visibility ===
+        assertTrue("formatCompactNumber(180000) == 180K", "180K".equals(DmzHudAdapter.formatCompactNumber(180_000)));
+        assertTrue("formatCompactNumber(1450000) == 1.45M", "1.45M".equals(DmzHudAdapter.formatCompactNumber(1_450_000)));
+        assertTrue("formatCompactNumber(950) == 950", "950".equals(DmzHudAdapter.formatCompactNumber(950)));
+        assertTrue("Singleplayer always shows Gameplay options",
+                DmzConfigMenuBridge.shouldShowGameplayOptions(true, false));
+        assertFalse("Dedicated server non-OP HIDES Gameplay options",
+                DmzConfigMenuBridge.shouldShowGameplayOptions(false, false));
+        assertTrue("Dedicated server OP >= 2 SHOWS Gameplay options",
+                DmzConfigMenuBridge.shouldShowGameplayOptions(false, true));
+        assertTrue("UpdateGameplayConfigC2S allows progressionMode",
+                UpdateGameplayConfigC2S.isAllowedKey("progressionMode"));
+        assertFalse("UpdateGameplayConfigC2S rejects unknown key",
+                UpdateGameplayConfigC2S.isAllowedKey("arbitraryHackKey"));
+
+        DmzScalingClientState.updateContribution(
+                new BossContributionS2C(java.util.UUID.randomUUID(), "Ender Dragon", 108_000, 180_000,
+                        28_000, 0.155, 0.15, true, 1, 2, 150_000, 215_600, 9),
+                1000L
+        );
+        assertTrue("Contribution snapshot active within 3s window", DmzScalingClientState.getActiveContribution(3500L) != null);
+        assertTrue("Contribution snapshot expires cleanly after 3s", DmzScalingClientState.getActiveContribution(5000L) == null);
+        DmzScalingClientState.clearAll();
+
+        // === v2.0 Task 8: Apotheosis 2.0 (Conditional Sparking Pool & Dynamic Rarity Invader Scaling) ===
+        Map<ResourceLocation, JsonElement> sparkMap = new LinkedHashMap<>();
+        sparkMap.put(new ResourceLocation("apotheosis", "dmz_extra/end_cooler"),
+                JsonParser.parseString("{\"entity\":\"dragonminez:saga_cooler\",\"dimensions\":[\"minecraft:the_end\"]}"));
+        sparkMap.put(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black"),
+                JsonParser.parseString("{\"entity\":\"dmzsparking:saga_goku_black_rose\",\"dimensions\":[\"minecraft:the_end\"]}"));
+        ApotheosisFilter.pruneSparkingEntries(sparkMap, false, true);
+        assertFalse("Sparking invader pruned cleanly when dmzsparking is NOT loaded",
+                sparkMap.containsKey(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black")));
+        assertTrue("Core DMZ boss preserved when dmzsparking absent",
+                sparkMap.containsKey(new ResourceLocation("apotheosis", "dmz_extra/end_cooler")));
+
+        sparkMap.put(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black"),
+                JsonParser.parseString("{\"entity\":\"dmzsparking:saga_goku_black_rose\",\"dimensions\":[\"minecraft:the_end\"]}"));
+        ApotheosisFilter.pruneSparkingEntries(sparkMap, true, true);
+        assertTrue("Sparking invader kept when dmzsparking IS loaded and enabled",
+                sparkMap.containsKey(new ResourceLocation("apotheosis", "dmz_sparking/sparking_goku_black")));
+
+        assertNear("Mythic rarity weight == 2.10", ApotheosisInvaderScaler.rarityWeightFor("mythic"), 2.10, 0.001);
+        assertNear("Ancient rarity weight == 2.80", ApotheosisInvaderScaler.rarityWeightFor("ancient"), 2.80, 0.001);
+        assertNear("Unknown rarity weight falls back to 1.0", ApotheosisInvaderScaler.rarityWeightFor("unknown"), 1.0, 0.001);
+        DmzScalingHelpers.ComputedScaling invRare = ApotheosisInvaderScaler.computeInvaderScaling(250.0, pNormal, "rare", false);
+        DmzScalingHelpers.ComputedScaling invAncient = ApotheosisInvaderScaler.computeInvaderScaling(250.0, pNormal, "ancient", false);
+        assertTrue("Ancient Apotheosis invader scales higher HP than Rare invader",
+                invAncient.hpMultiplier() > invRare.hpMultiplier() && invRare.hpMultiplier() >= 1.0);
+
+        // === v2.0 Task 9: Event Orchestration Helpers & Cataclysm Cap Guard ===
+        assertTrue("Cataclysm severe damage clamp detected (pre 5000 -> post 25)",
+                VanillaScalingEvents.isSevereCataclysmDamageClamp("cataclysm:ignis", 5000.0f, 25.0f));
+        assertFalse("Normal non-Cataclysm boss does not trigger Cataclysm clamp warning",
+                VanillaScalingEvents.isSevereCataclysmDamageClamp("minecraft:ender_dragon", 5000.0f, 25.0f));
+        assertFalse("Uncapped Cataclysm hit (pre 5000 -> post 4200) does not trigger warning",
+                VanillaScalingEvents.isSevereCataclysmDamageClamp("cataclysm:ignis", 5000.0f, 4200.0f));
+
+        // === v2.0 Task 10: v2.0 Commands Simulation Preview ===
+        String simDragon = DmzScalingCommands.formatSimulationPreview(
+                "minecraft:ender_dragon", 200.0, 10.0, pNormal, pureFallback, "minecraft:the_end", false);
+        assertTrue("Simulation preview contains Ender Dragon HP & Saga Band",
+                simDragon.contains("minecraft:ender_dragon") && simDragon.contains("Final Saga") && simDragon.contains("180K"));
+        String simWither = DmzScalingCommands.formatSimulationPreview(
+                "minecraft:wither", 300.0, 8.0, pNormal, pureFallback, "minecraft:overworld", false);
+        assertTrue("Simulation preview contains Wither Penultimate Saga",
+                simWither.contains("minecraft:wither") && simWither.contains("Penultimate Saga"));
+
+        // === Final Review Fix Pass (RED -> GREEN) ===
+        // Fix #1: Non-player damage (TNT/End Crystal/Noea companion with contributorId=null) MUST still route through Void Barrier & Phase Clamps
+        assertTrue("Non-player damage on tracked boss routes through BossCombatManager (Void Barrier/clamps)",
+                VanillaScalingEvents.shouldRouteBossCombatHurt(true, false, false));
+        assertFalse("Tamed/companion entity does NOT route through BossCombatManager",
+                VanillaScalingEvents.shouldRouteBossCombatHurt(true, true, true));
+
+        // Fix #2: WORLD scope First-Kill only triggers newlyUnlocked=true on the FIRST world kill, not subsequent players
+        FirstKillProgressData worldScopeFk = new FirstKillProgressData();
+        assertTrue("WORLD scope: first player kill returns newlyUnlocked=true",
+                worldScopeFk.markFirstKill(playerA, "minecraft:ender_dragon", "WORLD"));
+        assertFalse("WORLD scope: second player kill on already-defeated boss returns newlyUnlocked=false",
+                worldScopeFk.markFirstKill(playerB, "minecraft:ender_dragon", "WORLD"));
+        assertTrue("PER_PLAYER scope: second player still unlocks their own First-Kill independently",
+                worldScopeFk.markFirstKill(playerB, "minecraft:wither", "PER_PLAYER")
+                        && worldScopeFk.markFirstKill(playerA, "minecraft:wither", "PER_PLAYER"));
+
+        // Fix #3: Power Release == 0% must NOT collapse Base Offense to 4.0 (fall back to getMax*Damage / totalMult)
+        assertNear("0% Power Release base melee recovers full 480.0 offense from getMaxMeleeDamage",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 480.0, 1.0, 0, 1.0), 480.0, 0.01);
+        assertNear("0% Power Release transformed melee (3x form) strips form back to 480.0",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 1438.0, 3.0, 0, 1.0), 480.0, 0.01);
+        assertNear("0% Power Release Ki (2x form) strips form back to 450.0",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(0.0, 900.0, 2.0, 0, 0.0), 450.0, 0.01);
+        assertNear("50% Power Release normalizes rawNoForms cleanly to 480.0",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(240.5, 480.0, 1.0, 50, 1.0), 480.0, 0.01);
+        assertNear("Debuffed totalMult (<1.0) never inflates base offense",
+                DmzScalingHelpers.resolveBaseDamageAtFullRelease(1.0, 200.0, 0.5, 0, 1.0), 200.0, 0.01);
+
+        // Playtest Fix #1: Dead / skeletal Ice & Fire dragon corpses MUST never be scaled
+        assertTrue("Dead/skeletal dragon (modelDead=true) detected as corpse",
+                EntityClassifier.isCorpseState(true, false, true, false, false, 0));
+        assertTrue("Skeletal dragon (skeletal=true) detected as corpse",
+                EntityClassifier.isCorpseState(true, false, false, false, true, 0));
+        assertTrue("Dragon with deathStage > 0 detected as corpse",
+                EntityClassifier.isCorpseState(true, false, false, false, false, 3));
+        assertFalse("Living healthy dragon is NOT a corpse",
+                EntityClassifier.isCorpseState(true, false, false, false, false, 0));
+
+        // Playtest Fix #2: Dragon Breath / magic DoT MUST NEVER trigger under-leveled soft-cap bypass
+        assertFalse("Dragon Breath DoT never bypasses Stage 2 soft cap even in SAGA_FIXED",
+                VanillaScalingEvents.shouldAllowUnderleveledBypass(true, true, false));
+        assertFalse("DMZ-DEF-bypassing magic damage never bypasses Stage 2 soft cap",
+                VanillaScalingEvents.shouldAllowUnderleveledBypass(true, false, true));
+        assertTrue("Normal physical SAGA_FIXED hit allows under-leveled danger bypass",
+                VanillaScalingEvents.shouldAllowUnderleveledBypass(true, false, false));
+
+        // Playtest Fix #3: Configurable Notification Card Position (minimap avoidance)
+        assertTrue("Empty card position normalizes to DMZ_DEFAULT",
+                "DMZ_DEFAULT".equals(DmzScalingClientConfig.normalizeNotificationCardPosition("")));
+        assertTrue("Lowercase bottom_left normalizes to BOTTOM_LEFT",
+                "BOTTOM_LEFT".equals(DmzScalingClientConfig.normalizeNotificationCardPosition("bottom_left")));
+        assertTrue("Card position cycle DMZ_DEFAULT -> TOP_LEFT -> TOP_CENTER -> BOTTOM_LEFT -> BOTTOM_RIGHT -> TOP_RIGHT -> DMZ_DEFAULT",
+                "TOP_LEFT".equals(DmzScalingClientConfig.nextNotificationCardPosition("DMZ_DEFAULT"))
+                        && "TOP_CENTER".equals(DmzScalingClientConfig.nextNotificationCardPosition("TOP_LEFT"))
+                        && "BOTTOM_LEFT".equals(DmzScalingClientConfig.nextNotificationCardPosition("TOP_CENTER"))
+                        && "BOTTOM_RIGHT".equals(DmzScalingClientConfig.nextNotificationCardPosition("BOTTOM_LEFT"))
+                        && "TOP_RIGHT".equals(DmzScalingClientConfig.nextNotificationCardPosition("BOTTOM_RIGHT"))
+                        && "DMZ_DEFAULT".equals(DmzScalingClientConfig.nextNotificationCardPosition("TOP_RIGHT")));
+        int[] tl = DmzScalingCardOverlay.computeCardXY("TOP_LEFT", 800, 450, 170, 42, 0);
+        int[] br = DmzScalingCardOverlay.computeCardXY("BOTTOM_RIGHT", 800, 450, 170, 42, 0);
+        assertTrue("TOP_LEFT anchor near left edge", tl[0] == 10 && tl[1] >= 10);
+        assertTrue("BOTTOM_RIGHT anchor near bottom-right corner", br[0] == 800 - 170 - 10 && br[1] > 350);
+
+        // Playtest Fix #4: Sparking/DMZ menu keys must NOT double-prefix gui.dragonminez.gui.*
+        assertFalse("Menu option key does not start with 'gui.' (DMZ/Sparking prepends gui.dragonminez.)",
+                DmzConfigMenuBridge.KEY_NOTIFICATIONS.startsWith("gui."));
+        assertTrue("Menu option key starts with 'dmzscaling.'",
+                DmzConfigMenuBridge.KEY_CARD_POSITION.startsWith("dmzscaling."));
+
+        // Playtest Fix #5: End Crystal Void Barrier HP & Ki Beam ray-segment intersection
+        assertNear("End Crystal Barrier HP on 180K Dragon = 2,700",
+                EnderDragonController.computeEndCrystalBarrierHp(180_000.0), 2_700.0, 1.0);
+        assertNear("End Crystal Barrier HP capped at 25,000 on 3.74M Dragon",
+                EnderDragonController.computeEndCrystalBarrierHp(3_740_000.0), 25_000.0, 1.0);
+        assertNear("Point directly on Ki beam segment has distanceSq == 0",
+                EnderDragonController.distancePointToSegmentSq(5.0, 10.0, 0.0, 0.0, 10.0, 0.0, 20.0, 10.0, 0.0), 0.0, 0.001);
+        assertNear("Point 2 blocks off Ki beam segment has distanceSq == 4",
+                EnderDragonController.distancePointToSegmentSq(5.0, 12.0, 0.0, 0.0, 10.0, 0.0, 20.0, 10.0, 0.0), 4.0, 0.001);
+
+        // Playtest Fix #6: Twilight Forest / Ice & Fire / Cataclysm DoT & DMZ-DEF-excluded magic coverage
+        assertTrue("Twilight Forest chilling_breath / hydra_fire / ghast_tear recognized as DoT",
+                DmzScalingHelpers.isContinuousDotMsgId("chilling_breath")
+                        && DmzScalingHelpers.isContinuousDotMsgId("hydra_fire")
+                        && DmzScalingHelpers.isContinuousDotMsgId("ghast_tear"));
+        assertTrue("Lich bolt, Twilight breath, dragon_ice, indirectMagic recognized as DMZ-DEF-excluded",
+                VanillaScalingEvents.isDmzDefenseExcludedMsgId("twilightforest.lichBolt")
+                        && VanillaScalingEvents.isDmzDefenseExcludedMsgId("chilling_breath")
+                        && VanillaScalingEvents.isDmzDefenseExcludedMsgId("dragon_ice")
+                        && VanillaScalingEvents.isDmzDefenseExcludedMsgId("indirectMagic"));
+        assertFalse("Standard melee 'mob' is NOT DMZ-DEF-excluded",
+                VanillaScalingEvents.isDmzDefenseExcludedMsgId("mob"));
+
+        // Playtest Fix #7: Boss Domain Ki Suppression mechanic
+        FlightSealManager.ActiveDomainBoss wardenDom = new FlightSealManager.ActiveDomainBoss(
+                java.util.UUID.randomUUID(), "minecraft:warden", "Warden", "minecraft:overworld", 0.0, -40.0, 0.0);
+        DomainKiSuppressionManager.SuppressionResult supNear = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:overworld", 10.0, -38.0, 10.0, false, true, true,
+                boss -> false, Set.of("minecraft:warden"), List.of(wardenDom), 72.0, 40.0);
+        assertTrue("Warden domain suppresses player Ki before first kill", supNear.suppressed() && "Warden".equals(supNear.bossDisplayName()));
+        DomainKiSuppressionManager.SuppressionResult supSurface = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:overworld", 10.0, 70.0, 10.0, false, true, true,
+                boss -> false, Set.of("minecraft:warden"), List.of(wardenDom), 72.0, 40.0);
+        assertFalse("Underground Warden does NOT suppress surface player Ki", supSurface.suppressed());
+        DomainKiSuppressionManager.SuppressionResult supUnlocked = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:overworld", 10.0, -38.0, 10.0, false, true, true,
+                boss -> true, Set.of("minecraft:warden"), List.of(wardenDom), 72.0, 40.0);
+        assertFalse("Warden Ki suppression unlocks after first kill when firstKillOnly=true", supUnlocked.suppressed());
+        DomainKiSuppressionManager.SuppressionResult supEnd = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:the_end", 0.0, 70.0, 0.0, false, true, true,
+                boss -> false, Set.of("minecraft:warden", "minecraft:ender_dragon"), List.of(wardenDom), 72.0, 40.0);
+        assertFalse("The End NEVER suppresses Ki (Ki must work against Dragon & End Crystals)", supEnd.suppressed());
+
+        // Verify Ur-Ghast is included in BOTH Ki Suppression & Flight Seal defaults + Cataclysm/Alex's Caves bands
+        assertTrue("Ur-Ghast included in default Domain Ki Suppression & Flight Seal lists",
+                DmzScalingConfig.DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES.contains("twilightforest:ur_ghast")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("twilightforest:ur_ghast")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("twilightforest:naga")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("alexscaves:luxtructosaurus")
+                        && DmzScalingConfig.DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES.contains("cataclysm:ignis"));
+        assertTrue("Cataclysm Ignis defaults to FINAL_SAGA_START band",
+                ProfileRegistry.resolveDefaultBandFor("cataclysm:ignis", DmzScalingHelpers.ScalingTier.VANILLA_BOSS) == SagaBand.FINAL_SAGA_START);
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

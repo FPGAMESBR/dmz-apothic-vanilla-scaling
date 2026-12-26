@@ -4,10 +4,11 @@ license="MIT"
 
 [[mods]]
 modId="dmzscaling"
-version="1.3.0"
+version="2.0.0"
 displayName="DMZ Apothic & Vanilla Scaling"
+logoFile="logo.png"
 authors="FPGAMESBR"
-description='''Dynamic DragonMine Z scaling for vanilla & modded mobs, mini-bosses, and bosses based on player BASE power and dual Story/Ultra Difficulty (DMZ Easy/Normal/Hard, DMZ Ultra Beyond Hard, Overhaul Nightmare/You Must DIE + optional Prestige), with 100% Power Release normalization, new-world character detection, dampened & hard-capped normal mob scaling, tamed/owned pet protection, modded DoT/breath soft caps, Born in Chaos / Twilight Forest / Ice & Fire / Alex's Caves / Iron's Spellbooks presets, party co-op scaling, /dmzscaling commands, and optional Apotheosis, DMZ: OVERHAUL, DMZ: Sparking & DMZ: Ultra integration.'''
+description='''DragonMine Z World Progression, Boss Combat Overhaul & Ecosystem Scaling: live QuestRegistry Saga-anchored boss scaling (Pure DMZ, Overhaul/Revamp, Sparking, Ultra & Noea), First-Kill DMZ Ki Flight Seals, anti-carry multiplayer contribution tracking & DMZ TP rewards, terrain-safe Vanilla boss combat reworks with Ender Dragon Void Barrier, DMZ-native HUD & Boss Contribution Bar, DMZ/Sparking Config Menu integration, dynamic Apotheosis invaders, and balanced normal mobs.'''
 
 [[dependencies.dmzscaling]]
     modId="forge"
