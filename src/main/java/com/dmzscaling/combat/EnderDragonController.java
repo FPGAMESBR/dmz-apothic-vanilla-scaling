@@ -175,10 +175,8 @@ public final class EnderDragonController {
                     8, 2.8, 1.8, 2.8, 0.02);
         }
 
-        // End Crystal Void Barrier visuals & DMZ Ki Attack shatter support
-        if (dragon.f_19797_ % 2 == 0) {
-            tickEndCrystalKiBarriers(level, dragon);
-        }
+        // End Crystal Void Barrier visuals & DMZ Ki Attack shatter support (every tick so fast Alt+RMB Ki Blasts never tunnel!)
+        tickEndCrystalKiBarriers(level, dragon);
 
         ServerPlayer target = BossCombatManager.findNearestTarget(level, dragon, 96.0);
         if (target == null) {
@@ -268,40 +266,116 @@ public final class EnderDragonController {
                 if (!doesKiProjectileHitCrystal(proj, crystal)) {
                     continue;
                 }
-                KI_HIT_COOLDOWN_TICK.put(proj.m_20148_(), nowTick);
-                UUID cid = crystal.m_20148_();
-                double remaining = CRYSTAL_BARRIER_HP.getOrDefault(cid, maxBarrier) - kiDamage;
-                if (remaining <= 0.0) {
-                    CRYSTAL_BARRIER_HP.remove(cid);
-                    level.m_8767_(ParticleTypes.f_123799_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
-                            24, 1.2, 1.2, 1.2, 0.12);
-                    level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
-                            12, 1.0, 1.0, 1.0, 0.08);
-                    level.m_6263_(null, crystal.m_20185_(), crystal.m_20186_(), crystal.m_20189_(),
-                            SoundEvents.f_11913_, SoundSource.PLAYERS, 1.6f, 1.35f);
-                    crystal.m_6469_(level.m_269111_().m_269075_(owner), 10.0f);
-                    owner.m_5661_(Component.m_237113_("§d✦ Crystal Void Barrier Shattered!"), true);
-                } else {
-                    CRYSTAL_BARRIER_HP.put(cid, remaining);
-                    level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
-                            10, 0.85, 0.85, 0.85, 0.05);
-                    level.m_6263_(null, crystal.m_20185_(), crystal.m_20186_(), crystal.m_20189_(),
-                            SoundEvents.f_11894_, SoundSource.HOSTILE, 0.9f, 1.6f);
-                    String bar = buildMiniBar(remaining, maxBarrier);
-                    String label = "§5✦ Barrier §d" + bar + " §f" + DmzScalingHelpers.formatCompact(remaining)
-                            + "§7/§d" + DmzScalingHelpers.formatCompact(maxBarrier);
-                    crystal.m_6593_(Component.m_237113_(label));
-                    crystal.m_20340_(true);
-                    owner.m_5661_(Component.m_237113_(label), true);
-                }
+                applyKiDamageToCrystal(level, crystal, owner, proj, kiDamage, maxBarrier, nowTick, isSingleHitBlast);
                 if (isSingleHitBlast) {
-                    proj.m_146870_();
                     break;
                 }
             }
         }
         if (KI_HIT_COOLDOWN_TICK.size() > 128) {
             KI_HIT_COOLDOWN_TICK.entrySet().removeIf(e -> (nowTick - e.getValue()) > 40L);
+        }
+    }
+
+    /**
+     * Immediate ProjectileImpactEvent handler so fast Alt+RMB quick Ki Blasts (KiBlastC2S) hitting an
+     * End Crystal, its obsidian base, or iron-bar cage apply damage BEFORE KiBlastEntity discards itself!
+     */
+    public static boolean onKiProjectileImpact(ServerLevel level, AbstractKiProjectile proj, Vec3 hitPos) {
+        if (level == null || proj == null || hitPos == null || !DmzScalingConfig.isEnderDragonOverhaulEnabled()) {
+            return false;
+        }
+        if (!(proj.m_19749_() instanceof ServerPlayer owner)) {
+            return false;
+        }
+        String dimId = level.m_46472_().m_135782_().toString();
+        if (!"minecraft:the_end".equalsIgnoreCase(dimId)) {
+            return false;
+        }
+        long nowTick = level.m_46467_();
+        Long lastHit = KI_HIT_COOLDOWN_TICK.get(proj.m_20148_());
+        if (lastHit != null && (nowTick - lastHit) < 5L) {
+            return false;
+        }
+
+        double searchR = Math.max(3.2, proj.getSize() + 2.4);
+        AABB box = new AABB(
+                hitPos.f_82479_ - searchR, hitPos.f_82480_ - searchR, hitPos.f_82481_ - searchR,
+                hitPos.f_82479_ + searchR, hitPos.f_82480_ + searchR, hitPos.f_82481_ + searchR
+        );
+        List<EndCrystal> crystals = level.m_45976_(EndCrystal.class, box);
+        if (crystals.isEmpty()) {
+            return false;
+        }
+
+        // Resolve active Ender Dragon MaxHP for crystal barrier calibration
+        double dragonMaxHp = 180_000.0;
+        List<EnderDragon> dragons = level.m_45976_(EnderDragon.class, box.m_82400_(160.0));
+        if (!dragons.isEmpty()) {
+            dragonMaxHp = dragons.get(0).m_21233_();
+        }
+        double maxBarrier = computeEndCrystalBarrierHp(dragonMaxHp);
+        double kiDamage = Math.max(15.0, proj.getKiDamage());
+        boolean isSingleHitBlast = (proj instanceof KiBlastEntity);
+
+        EndCrystal nearest = null;
+        double bestDistSq = searchR * searchR;
+        for (EndCrystal crystal : crystals) {
+            if (!crystal.m_6084_()) continue;
+            double dx = crystal.m_20185_() - hitPos.f_82479_;
+            double dy = (crystal.m_20186_() + 1.0) - hitPos.f_82480_;
+            double dz = crystal.m_20189_() - hitPos.f_82481_;
+            double dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq;
+                nearest = crystal;
+            }
+        }
+        if (nearest == null) {
+            return false;
+        }
+        applyKiDamageToCrystal(level, nearest, owner, proj, kiDamage, maxBarrier, nowTick, isSingleHitBlast);
+        return true;
+    }
+
+    private static void applyKiDamageToCrystal(
+            ServerLevel level,
+            EndCrystal crystal,
+            ServerPlayer owner,
+            AbstractKiProjectile proj,
+            double kiDamage,
+            double maxBarrier,
+            long nowTick,
+            boolean discardProj
+    ) {
+        KI_HIT_COOLDOWN_TICK.put(proj.m_20148_(), nowTick);
+        UUID cid = crystal.m_20148_();
+        double remaining = CRYSTAL_BARRIER_HP.getOrDefault(cid, maxBarrier) - kiDamage;
+        if (remaining <= 0.0) {
+            CRYSTAL_BARRIER_HP.remove(cid);
+            level.m_8767_(ParticleTypes.f_123799_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                    24, 1.2, 1.2, 1.2, 0.12);
+            level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                    12, 1.0, 1.0, 1.0, 0.08);
+            level.m_6263_(null, crystal.m_20185_(), crystal.m_20186_(), crystal.m_20189_(),
+                    SoundEvents.f_11913_, SoundSource.PLAYERS, 1.6f, 1.35f);
+            crystal.m_6469_(level.m_269111_().m_269075_(owner), 10.0f);
+            owner.m_5661_(Component.m_237113_("§d✦ Crystal Void Barrier Shattered!"), true);
+        } else {
+            CRYSTAL_BARRIER_HP.put(cid, remaining);
+            level.m_8767_(ParticleTypes.f_123810_, crystal.m_20185_(), crystal.m_20186_() + 1.0, crystal.m_20189_(),
+                    10, 0.85, 0.85, 0.85, 0.05);
+            level.m_6263_(null, crystal.m_20185_(), crystal.m_20186_(), crystal.m_20189_(),
+                    SoundEvents.f_11894_, SoundSource.HOSTILE, 0.9f, 1.6f);
+            String bar = buildMiniBar(remaining, maxBarrier);
+            String label = "§5✦ Barrier §d" + bar + " §f" + DmzScalingHelpers.formatCompact(remaining)
+                    + "§7/§d" + DmzScalingHelpers.formatCompact(maxBarrier);
+            crystal.m_6593_(Component.m_237113_(label));
+            crystal.m_20340_(true);
+            owner.m_5661_(Component.m_237113_(label), true);
+        }
+        if (discardProj) {
+            proj.m_146870_();
         }
     }
 
@@ -336,13 +410,13 @@ public final class EnderDragonController {
             return (dx * dx + dy * dy + dz * dz) <= (r * r);
         }
 
-        // Standard Ki Blast / orb projectile: check segment across last-tick velocity to avoid tunneling fast blasts
-        Vec3 cur = proj.m_20182_();
-        Vec3 prev = cur.m_82546_(proj.m_20184_());
-        double r = Math.max(2.2, proj.getSize() + 1.6);
+        // Standard Ki Blast / Alt+RMB quick blast: check full swept segment (xo,yo,zo) -> (cur + vel) to prevent tunneling
+        Vec3 prev = new Vec3(proj.f_19854_, proj.f_19855_, proj.f_19856_);
+        Vec3 next = proj.m_20182_().m_82549_(proj.m_20184_());
+        double r = Math.max(2.4, proj.getSize() + 1.8);
         return distancePointToSegmentSq(cx, cy, cz,
                 prev.f_82479_, prev.f_82480_, prev.f_82481_,
-                cur.f_82479_, cur.f_82480_, cur.f_82481_) <= (r * r);
+                next.f_82479_, next.f_82480_, next.f_82481_) <= (r * r);
     }
 
     private static Vec3 directionFromYawPitch(float yawDeg, float pitchDeg) {

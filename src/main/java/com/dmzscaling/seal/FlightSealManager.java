@@ -21,6 +21,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -81,12 +82,16 @@ public final class FlightSealManager {
     private FlightSealManager() {
     }
 
+    public static Collection<ActiveDomainBoss> getActiveDomainBosses() {
+        return Collections.unmodifiableCollection(ACTIVE_DOMAIN_BOSSES.values());
+    }
+
     public static void registerOrUpdateDomainBoss(LivingEntity boss, String entityId) {
         if (boss == null || entityId == null || entityId.isEmpty() || !boss.m_6084_()) {
             return;
         }
         String lower = entityId.toLowerCase(Locale.ROOT);
-        if (!isDomainSealBoss(lower)) {
+        if (!isDomainSealBoss(lower) && !DmzScalingConfig.getDomainKiSuppressionBossesSet().contains(lower)) {
             return;
         }
         String dimId = boss.m_9236_().m_46472_().m_135782_().toString().toLowerCase(Locale.ROOT);

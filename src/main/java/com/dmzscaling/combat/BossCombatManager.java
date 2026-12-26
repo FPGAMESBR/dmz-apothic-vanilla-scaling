@@ -13,6 +13,7 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.ElderGuardian;
 import net.minecraft.world.entity.monster.warden.Warden;
+import net.minecraftforge.entity.PartEntity;
 
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +67,9 @@ public final class BossCombatManager {
     public static LivingEntity resolveParentBoss(Entity victim) {
         if (victim instanceof EnderDragonPart part) {
             return part.f_31010_;
+        }
+        if (victim instanceof PartEntity<?> part && part.getParent() instanceof LivingEntity parent) {
+            return parent;
         }
         return (victim instanceof LivingEntity le) ? le : null;
     }

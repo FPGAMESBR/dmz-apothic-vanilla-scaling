@@ -2,6 +2,7 @@ package com.dmzscaling;
 
 import com.dmzscaling.combat.BossCombatManager;
 import com.dmzscaling.combat.BossCombatState;
+import com.dmzscaling.combat.EnderDragonController;
 import com.dmzscaling.compat.ApotheosisInvaderScaler;
 import com.dmzscaling.compat.DmzStatsBridge;
 import com.dmzscaling.config.DmzScalingConfig;
@@ -19,7 +20,9 @@ import com.dmzscaling.scaling.SagaBand;
 import com.dmzscaling.scaling.SagaBenchmarkResolver;
 import com.dmzscaling.scaling.ScalingEngine;
 import com.dmzscaling.scaling.TransformationBalance;
+import com.dmzscaling.seal.DomainKiSuppressionManager;
 import com.dmzscaling.seal.FlightSealManager;
+import com.dragonminez.common.init.entities.ki.AbstractKiProjectile;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -39,6 +42,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
@@ -118,6 +122,7 @@ public final class VanillaScalingEvents {
         TRACKED_BOSSES.clear();
         CATACLYSM_CLAMP_HITS.clear();
         FlightSealManager.clearAll();
+        DomainKiSuppressionManager.clearAll();
         BossCombatManager.clearAll();
         DamageContributionTracker.global().clearAll();
         TpRewardManager.clearAntiFarmHistory();
@@ -182,6 +187,13 @@ public final class VanillaScalingEvents {
             return;
         }
         Entity raw = event.getEntity();
+        // Domain Ki Suppression: immediately nullify player Ki projectiles spawned inside a Ki-Suppression Boss Domain
+        if (raw instanceof AbstractKiProjectile kiProj) {
+            if (DomainKiSuppressionManager.trySuppressKiProjectile(level, kiProj)) {
+                event.setCanceled(true);
+            }
+            return;
+        }
         if (!(raw instanceof LivingEntity living) || raw instanceof Player) {
             return;
         }
@@ -225,6 +237,23 @@ public final class VanillaScalingEvents {
             return;
         }
         applyOrRefreshScaling(level, living, tier, false);
+    }
+
+    @SubscribeEvent
+    public static void onProjectileImpact(ProjectileImpactEvent event) {
+        if (!(event.getProjectile() instanceof AbstractKiProjectile kiProj)) {
+            return;
+        }
+        if (kiProj.m_9236_().m_5776_() || !(kiProj.m_9236_() instanceof ServerLevel level)) {
+            return;
+        }
+        if (DomainKiSuppressionManager.trySuppressKiProjectile(level, kiProj)) {
+            event.setCanceled(true);
+            return;
+        }
+        if (event.getRayTraceResult() != null) {
+            EnderDragonController.onKiProjectileImpact(level, kiProj, event.getRayTraceResult().m_82450_());
+        }
     }
 
     @SubscribeEvent
@@ -997,14 +1026,32 @@ public final class VanillaScalingEvents {
 
     private static boolean isDmzDefenseExcludedSource(DamageSource source) {
         if (source == null) return false;
-        String msgId = source.m_19385_();
-        if (msgId == null) return false;
-        return "magic".equals(msgId)
-                || "indirectMagic".equals(msgId)
-                || "dragonBreath".equals(msgId)
-                || "wither".equals(msgId)
-                || "onFire".equals(msgId)
-                || "inFire".equals(msgId);
+        return isDmzDefenseExcludedMsgId(source.m_19385_());
+    }
+
+    /**
+     * Pure helper identifying magic, breath, frost, fire, laser, and elemental DoT damage types
+     * (Vanilla, Twilight Forest, Ice and Fire, Cataclysm, Alex's Caves) that may bypass DMZ's
+     * CombatEvent.isExcludedSource or armor, ensuring they still pass through DMZ Defense & Stage 2 soft cap.
+     */
+    public static boolean isDmzDefenseExcludedMsgId(String msgId) {
+        if (msgId == null || msgId.isEmpty()) return false;
+        String lower = msgId.toLowerCase(Locale.ROOT);
+        return lower.contains("magic")
+                || lower.contains("breath")
+                || lower.contains("wither")
+                || lower.contains("fire")
+                || lower.contains("burn")
+                || lower.contains("freeze")
+                || lower.contains("frost")
+                || lower.contains("dragon_ice")
+                || lower.contains("dragon_lightning")
+                || lower.contains("acid")
+                || lower.contains("tear")
+                || lower.contains("bolt")
+                || lower.contains("sonic")
+                || lower.contains("laser")
+                || lower.contains("radiation");
     }
 
     /**

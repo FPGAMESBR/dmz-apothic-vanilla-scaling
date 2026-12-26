@@ -44,6 +44,9 @@ public final class DmzScalingConfig {
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> DOMAIN_FLIGHT_SEAL_BOSSES;
 
     // --- [BossCombatOverhaul] (v2.0 Terrain-Safe Vanilla Boss & Mini-Boss Rework) ---
+    public static final ForgeConfigSpec.BooleanValue ENABLE_DOMAIN_KI_SUPPRESSION;
+    public static final ForgeConfigSpec.BooleanValue DOMAIN_KI_SUPPRESSION_FIRST_KILL_ONLY;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> DOMAIN_KI_SUPPRESSION_BOSSES;
     public static final ForgeConfigSpec.BooleanValue ENABLE_BOSS_COMBAT_OVERHAUL;
     public static final ForgeConfigSpec.BooleanValue ENABLE_ENDER_DRAGON_OVERHAUL;
     public static final ForgeConfigSpec.BooleanValue ENABLE_WITHER_OVERHAUL;
@@ -198,6 +201,9 @@ public final class DmzScalingConfig {
             "twilightforest:hydra",
             "twilightforest:alpha_yeti"
     );
+    public static final List<String> DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES = List.of(
+            "minecraft:warden"
+    );
     public static final List<String> DEFAULT_ENTITY_BLACKLIST = List.of(
             "minecraft:silverfish",
             "minecraft:endermite",
@@ -289,6 +295,7 @@ public final class DmzScalingConfig {
     private static volatile Set<String> cachedPreservedBossDimensions = null;
     private static volatile Set<String> cachedExcludedBenchmarkSagas = null;
     private static volatile Set<String> cachedDomainFlightSealBosses = null;
+    private static volatile Set<String> cachedDomainKiSuppressionBosses = null;
     private static volatile Set<String> cachedEntityBlacklist = null;
     private static volatile Set<String> cachedAllowedMobNamespaces = null;
     private static volatile Set<String> cachedMinibossIds = null;
@@ -399,6 +406,18 @@ public final class DmzScalingConfig {
         DOMAIN_FLIGHT_SEAL_BOSSES = b
                 .comment("Entity IDs that emit a First-Kill Boss Domain Flight Seal while alive (aerial bosses excluded by default).")
                 .defineList("domainFlightSealBosses", DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES, o -> o instanceof String && ((String) o).contains(":"));
+
+        ENABLE_DOMAIN_KI_SUPPRESSION = b
+                .comment("Enable Boss Domain Ki Suppression: select ground bosses nullify player ranged Ki attacks inside their Domain, forcing melee combat (never applies in The End or Creative).")
+                .define("enableDomainKiSuppression", true);
+
+        DOMAIN_KI_SUPPRESSION_FIRST_KILL_ONLY = b
+                .comment("When true (default), Domain Ki Suppression only applies until your first qualifying defeat of that boss (same philosophy as Flight Seal).")
+                .define("domainKiSuppressionFirstKillOnly", true);
+
+        DOMAIN_KI_SUPPRESSION_BOSSES = b
+                .comment("Entity IDs whose Boss Domain suppresses ranged DMZ Ki attacks (default: minecraft:warden; add any ground/dungeon boss ID as desired).")
+                .defineList("domainKiSuppressionBosses", DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES, o -> o instanceof String && ((String) o).contains(":"));
 
         b.pop();
 
@@ -658,6 +677,7 @@ public final class DmzScalingConfig {
         cachedPreservedBossDimensions = toImmutableLowerSet(safeList(PRESERVED_BOSS_DIMENSIONS, DEFAULT_PRESERVED_BOSS_DIMS));
         cachedExcludedBenchmarkSagas = toImmutableLowerSet(safeList(EXCLUDED_BENCHMARK_SAGA_IDS, DEFAULT_EXCLUDED_BENCHMARK_SAGAS));
         cachedDomainFlightSealBosses = toImmutableLowerSet(safeList(DOMAIN_FLIGHT_SEAL_BOSSES, DEFAULT_DOMAIN_FLIGHT_SEAL_BOSSES));
+        cachedDomainKiSuppressionBosses = toImmutableLowerSet(safeList(DOMAIN_KI_SUPPRESSION_BOSSES, DEFAULT_DOMAIN_KI_SUPPRESSION_BOSSES));
         cachedEntityBlacklist = toImmutableLowerSet(safeList(ENTITY_BLACKLIST, DEFAULT_ENTITY_BLACKLIST));
         cachedCataclysmIds = toImmutableLowerSet(safeList(CATACLYSM_BOSS_IDS, DEFAULT_CATACLYSM_BOSS_IDS));
         cachedDimensionHpMults = parseDimensionMultiplierMap(safeList(DIMENSION_HP_MULTIPLIERS, Collections.emptyList()));
@@ -790,6 +810,8 @@ public final class DmzScalingConfig {
     public static boolean isImportVanillaDragonAdvancement() { return safeBool(IMPORT_VANILLA_DRAGON_ADVANCEMENT, false); }
     public static double getDomainSealRadius() { return safeDouble(DOMAIN_SEAL_RADIUS, 72.0); }
     public static double getDomainSealVerticalRange() { return safeDouble(DOMAIN_SEAL_VERTICAL_RANGE, 40.0); }
+    public static boolean isDomainKiSuppressionEnabled() { return safeBool(ENABLE_DOMAIN_KI_SUPPRESSION, true); }
+    public static boolean isDomainKiSuppressionFirstKillOnly() { return safeBool(DOMAIN_KI_SUPPRESSION_FIRST_KILL_ONLY, true); }
 
     public static boolean isBossCombatOverhaulEnabled() { return safeBool(ENABLE_BOSS_COMBAT_OVERHAUL, true); }
     public static boolean isEnderDragonOverhaulEnabled() { return isBossCombatOverhaulEnabled() && safeBool(ENABLE_ENDER_DRAGON_OVERHAUL, true); }
@@ -820,6 +842,12 @@ public final class DmzScalingConfig {
     public static Set<String> getDomainFlightSealBossesSet() {
         Set<String> c = cachedDomainFlightSealBosses;
         if (c == null) { bakeCaches(); c = cachedDomainFlightSealBosses; }
+        return c;
+    }
+
+    public static Set<String> getDomainKiSuppressionBossesSet() {
+        Set<String> c = cachedDomainKiSuppressionBosses;
+        if (c == null) { bakeCaches(); c = cachedDomainKiSuppressionBosses; }
         return c;
     }
 

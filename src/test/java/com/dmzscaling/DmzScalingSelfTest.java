@@ -27,6 +27,7 @@ import com.dmzscaling.scaling.SagaBenchmarkResolver;
 import com.dmzscaling.scaling.SagaBenchmarks;
 import com.dmzscaling.scaling.ScalingEngine;
 import com.dmzscaling.scaling.TransformationBalance;
+import com.dmzscaling.seal.DomainKiSuppressionManager;
 import com.dmzscaling.seal.FirstKillProgressData;
 import com.dmzscaling.seal.FlightSealManager;
 import net.minecraft.nbt.CompoundTag;
@@ -1113,6 +1114,39 @@ public final class DmzScalingSelfTest {
                 EnderDragonController.distancePointToSegmentSq(5.0, 10.0, 0.0, 0.0, 10.0, 0.0, 20.0, 10.0, 0.0), 0.0, 0.001);
         assertNear("Point 2 blocks off Ki beam segment has distanceSq == 4",
                 EnderDragonController.distancePointToSegmentSq(5.0, 12.0, 0.0, 0.0, 10.0, 0.0, 20.0, 10.0, 0.0), 4.0, 0.001);
+
+        // Playtest Fix #6: Twilight Forest / Ice & Fire / Cataclysm DoT & DMZ-DEF-excluded magic coverage
+        assertTrue("Twilight Forest chilling_breath / hydra_fire / ghast_tear recognized as DoT",
+                DmzScalingHelpers.isContinuousDotMsgId("chilling_breath")
+                        && DmzScalingHelpers.isContinuousDotMsgId("hydra_fire")
+                        && DmzScalingHelpers.isContinuousDotMsgId("ghast_tear"));
+        assertTrue("Lich bolt, Twilight breath, dragon_ice, indirectMagic recognized as DMZ-DEF-excluded",
+                VanillaScalingEvents.isDmzDefenseExcludedMsgId("twilightforest.lichBolt")
+                        && VanillaScalingEvents.isDmzDefenseExcludedMsgId("chilling_breath")
+                        && VanillaScalingEvents.isDmzDefenseExcludedMsgId("dragon_ice")
+                        && VanillaScalingEvents.isDmzDefenseExcludedMsgId("indirectMagic"));
+        assertFalse("Standard melee 'mob' is NOT DMZ-DEF-excluded",
+                VanillaScalingEvents.isDmzDefenseExcludedMsgId("mob"));
+
+        // Playtest Fix #7: Boss Domain Ki Suppression mechanic
+        FlightSealManager.ActiveDomainBoss wardenDom = new FlightSealManager.ActiveDomainBoss(
+                java.util.UUID.randomUUID(), "minecraft:warden", "Warden", "minecraft:overworld", 0.0, -40.0, 0.0);
+        DomainKiSuppressionManager.SuppressionResult supNear = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:overworld", 10.0, -38.0, 10.0, false, true, true,
+                boss -> false, Set.of("minecraft:warden"), List.of(wardenDom), 72.0, 40.0);
+        assertTrue("Warden domain suppresses player Ki before first kill", supNear.suppressed() && "Warden".equals(supNear.bossDisplayName()));
+        DomainKiSuppressionManager.SuppressionResult supSurface = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:overworld", 10.0, 70.0, 10.0, false, true, true,
+                boss -> false, Set.of("minecraft:warden"), List.of(wardenDom), 72.0, 40.0);
+        assertFalse("Underground Warden does NOT suppress surface player Ki", supSurface.suppressed());
+        DomainKiSuppressionManager.SuppressionResult supUnlocked = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:overworld", 10.0, -38.0, 10.0, false, true, true,
+                boss -> true, Set.of("minecraft:warden"), List.of(wardenDom), 72.0, 40.0);
+        assertFalse("Warden Ki suppression unlocks after first kill when firstKillOnly=true", supUnlocked.suppressed());
+        DomainKiSuppressionManager.SuppressionResult supEnd = DomainKiSuppressionManager.evaluateSuppression(
+                "minecraft:the_end", 0.0, 70.0, 0.0, false, true, true,
+                boss -> false, Set.of("minecraft:warden", "minecraft:ender_dragon"), List.of(wardenDom), 72.0, 40.0);
+        assertFalse("The End NEVER suppresses Ki (Ki must work against Dragon & End Crystals)", supEnd.suppressed());
 
         System.out.println("ALL " + passed + " UNIT ASSERTIONS PASSED!");
     }

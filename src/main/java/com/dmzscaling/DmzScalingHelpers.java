@@ -1255,11 +1255,21 @@ public final class DmzScalingHelpers {
                 || "dragon_fire".equalsIgnoreCase(msgId)
                 || "dragon_ice".equalsIgnoreCase(msgId)
                 || "dragon_lightning".equalsIgnoreCase(msgId)
-                // Twilight Forest continuous breath / acid / ghast tear damage types
+                // Twilight Forest continuous breath / acid / ghast tear damage types (camelCase & snake_case)
                 || "twilightforest.hydraFire".equalsIgnoreCase(msgId)
                 || "twilightforest.chillingBreath".equalsIgnoreCase(msgId)
                 || "twilightforest.ghastTear".equalsIgnoreCase(msgId)
                 || "twilightforest.acid_rain".equalsIgnoreCase(msgId)
+                || "hydra_fire".equalsIgnoreCase(msgId)
+                || "chilling_breath".equalsIgnoreCase(msgId)
+                || "ghast_tear".equalsIgnoreCase(msgId)
+                || "acid_rain".equalsIgnoreCase(msgId)
+                // Vanilla / Cataclysm / modded continuous breath, frost, laser & burn DoT
+                || "freeze".equalsIgnoreCase(msgId)
+                || "sonic_boom".equalsIgnoreCase(msgId)
+                || "cataclysm.abyssal_burn".equalsIgnoreCase(msgId)
+                || "cataclysm.deathlaser".equalsIgnoreCase(msgId)
+                || "cataclysm.laser".equalsIgnoreCase(msgId)
                 // Alex's Caves continuous beam / acid / radiation damage types
                 || "tremorzilla_beam".equalsIgnoreCase(msgId)
                 || "acid".equalsIgnoreCase(msgId)
